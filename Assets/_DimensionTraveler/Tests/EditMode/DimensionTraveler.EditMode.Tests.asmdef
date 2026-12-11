@@ -1,0 +1,7 @@
+{
+    "name": "DimensionTraveler.EditMode.Tests",
+    "references": [],
+    "includePlatforms": ["Editor"],
+    "autoReferenced": false,
+    "optionalUnityReferences": ["TestAssemblies"]
+}
