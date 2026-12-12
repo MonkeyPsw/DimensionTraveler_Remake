@@ -1,5 +1,5 @@
 {
     "name": "DimensionTraveler.Runtime",
-    "references": [],
+    "references": ["Unity.InputSystem"],
     "autoReferenced": true
 }
