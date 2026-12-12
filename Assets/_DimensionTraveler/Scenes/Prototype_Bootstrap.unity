@@ -508,6 +508,8 @@ GameObject:
   - component: {fileID: 2108722025}
   - component: {fileID: 2108722024}
   - component: {fileID: 2108722023}
+  - component: {fileID: 2108722028}
+  - component: {fileID: 2108722029}
   m_Layer: 0
   m_Name: Temporary Player
   m_TagString: Untagged
@@ -540,7 +542,7 @@ Rigidbody:
   m_UseGravity: 1
   m_IsKinematic: 0
   m_Interpolate: 0
-  m_Constraints: 0
+  m_Constraints: 112
   m_CollisionDetection: 0
 --- !u!23 &2108722024
 MeshRenderer:
@@ -637,6 +639,37 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &2108722028
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2108722022}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9a2dc916c89d4feba33f9ccf51011b20, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: DimensionTraveler.Runtime::DimensionTraveler.Input.InputReader
+  inputActions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
+--- !u!114 &2108722029
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2108722022}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b78325830aee4830a89dc5daec10af92, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: DimensionTraveler.Runtime::DimensionTraveler.Player.PlayerMotor
+  inputReader: {fileID: 2108722028}
+  testMovementMode: 0
+  movementCamera: {fileID: 1189775996}
+  maximumMoveSpeed: 6
+  groundAcceleration: 35
+  groundDeceleration: 45
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
