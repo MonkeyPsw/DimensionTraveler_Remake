@@ -30,6 +30,20 @@ namespace DimensionTraveler.Player
             return Vector3.ClampMagnitude(right.normalized * input.x + forward.normalized * input.y, 1f);
         }
 
+        public static float SanitizeRate(float rate)
+        {
+            return float.IsNaN(rate) || float.IsInfinity(rate) ? 0f : Mathf.Max(0f, rate);
+        }
+
+        public static Vector3 CalculateVelocity(Vector3 currentVelocity, Vector3 direction, bool isGrounded,
+            float maximumMoveSpeed, float groundAcceleration, float groundDeceleration,
+            float airAcceleration, float airDeceleration, float deltaTime)
+        {
+            var acceleration = SanitizeRate(isGrounded ? groundAcceleration : airAcceleration);
+            var deceleration = SanitizeRate(isGrounded ? groundDeceleration : airDeceleration);
+            return CalculateVelocity(currentVelocity, direction, maximumMoveSpeed, acceleration, deceleration, deltaTime);
+        }
+
         public static Vector3 CalculateVelocity(Vector3 currentVelocity, Vector3 direction,
             float maximumMoveSpeed, float acceleration, float deceleration, float deltaTime)
         {

@@ -79,7 +79,8 @@ namespace DimensionTraveler.Tests
         public IEnumerator ReleasingInputDeceleratesToRest()
         {
             motor.SetMoveInput(Vector2.right);
-            yield return Steps(10);
+            // This fixture starts airborne; 28 m/s² needs at least 11 steps to reach 6 m/s.
+            yield return Steps(12);
             var beforeRelease = HorizontalSpeed;
             Assert.That(beforeRelease, Is.GreaterThan(5.9f));
             motor.SetMoveInput(Vector2.zero);
@@ -125,7 +126,8 @@ namespace DimensionTraveler.Tests
             body.useGravity = false;
             motor.MovementMode = PlayerMovementMode.ThreeD;
             motor.SetMoveInput(Vector2.up);
-            yield return Steps(10);
+            // Allow the airborne body to reach the unchanged maximum speed before rotating the camera.
+            yield return Steps(12);
             Assert.That(body.linearVelocity.z, Is.EqualTo(6f).Within(0.01f));
             Assert.That(body.linearVelocity.x, Is.EqualTo(0f).Within(0.01f));
             cameraReference.transform.rotation = Quaternion.Euler(55f, 90f, 0f);
@@ -152,7 +154,8 @@ namespace DimensionTraveler.Tests
             motor.MovementMode = PlayerMovementMode.ThreeD;
             motor.enabled = true;
             motor.SetMoveInput(Vector2.right);
-            yield return Steps(10);
+            // Air acceleration turns the retained Z momentum toward X more slowly than ground acceleration.
+            yield return Steps(12);
             Assert.That(body.position.x, Is.GreaterThan(depth + 0.5f));
             Assert.That(body.constraints, Is.EqualTo(RigidbodyConstraints.FreezeRotation));
         }
