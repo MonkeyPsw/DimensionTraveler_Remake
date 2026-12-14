@@ -84,6 +84,31 @@ namespace DimensionTraveler.Tests
         }
 
         [UnityTest]
+        public IEnumerator SpaceTapBeforeLandingIsBufferedWithoutHoldingButton()
+        {
+            for (var i = 0; i < 100 && (body.position.y > 1.2f || body.linearVelocity.y >= 0f); i++)
+                yield return new WaitForFixedUpdate();
+            Assert.That(motor.IsGrounded, Is.False);
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            InputSystem.Update();
+            yield return null;
+            var jumped = false;
+            for (var i = 0; i < 10; i++)
+            {
+                yield return new WaitForFixedUpdate();
+                if (body.linearVelocity.y > 0.5f)
+                {
+                    jumped = true;
+                    Assert.That(body.linearVelocity.y, Is.LessThan(4.21f));
+                    break;
+                }
+            }
+            Assert.That(jumped, Is.True);
+            Assert.That(reader.JumpHeld, Is.False);
+        }
+
+        [UnityTest]
         public IEnumerator SpacePressedInAirDoesNotExecuteAfterLanding()
         {
             Assert.That(motor.IsGrounded, Is.False);

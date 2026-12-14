@@ -146,6 +146,7 @@ namespace DimensionTraveler.Tests
         [UnityTest]
         public IEnumerator PressJustBeforeLandingIsDiscardedWithoutGameplayBuffer()
         {
+            DisableJumpAssists();
             motor.SetJumpInput(true);
             yield return Steps(2);
             motor.SetJumpInput(false);
@@ -164,6 +165,7 @@ namespace DimensionTraveler.Tests
         [UnityTest]
         public IEnumerator LosingGroundBeforePhysicsDiscardsRequestWithoutCoyoteTime()
         {
+            DisableJumpAssists();
             motor.SetJumpInput(true);
             floor.GetComponent<Collider>().enabled = false;
             yield return Steps(1);
@@ -173,6 +175,15 @@ namespace DimensionTraveler.Tests
             yield return WaitForGround();
             yield return Steps(15);
             Assert.That(Mathf.Abs(body.linearVelocity.y), Is.LessThan(0.1f));
+        }
+
+        private void DisableJumpAssists()
+        {
+            // These legacy tests explicitly cover the behavior with both correction features disabled.
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            typeof(PlayerMotor).GetField("coyoteTime", flags).SetValue(motor, 0f);
+            typeof(PlayerMotor).GetField("jumpBufferTime", flags).SetValue(motor, 0f);
         }
 
         [UnityTest]

@@ -19,13 +19,16 @@ namespace DimensionTraveler.Player
         [SerializeField, Min(0f)] private float airDeceleration = 32f;
         [SerializeField, Min(0f)] private float maximumJumpHeight = 2.2f;
         [SerializeField, Min(0f)] private float minimumJumpHeight = 0.9f;
+        [SerializeField, Min(0f)] private float coyoteTime = 0.1f;
+        [SerializeField, Min(0f)] private float jumpBufferTime = 0.1f;
 
         private Rigidbody body;
         private TemporaryGroundContact groundContact;
         private Vector2 moveInput;
         private bool originalFreezePositionX;
-        private bool jumpHeld;
-        private bool jumpRequested;
+        private readonly JumpInputState jumpInput = new JumpInputState();
+        private readonly CoyoteJumpState jumpOpportunity = new CoyoteJumpState();
+        private double simulationTime;
         private bool jumpCutRequested;
         private bool jumpInProgress;
 
@@ -48,20 +51,25 @@ namespace DimensionTraveler.Player
         {
             body = GetComponent<Rigidbody>();
             groundContact = GetComponent<TemporaryGroundContact>();
+            groundContact.GroundedChanged += OnGroundedChanged;
         }
 
         private void OnEnable()
         {
             originalFreezePositionX = (body.constraints & RigidbodyConstraints.FreezePositionX) != 0;
             ApplyDepthConstraint();
+            simulationTime = Time.fixedTimeAsDouble;
+            jumpInput.Reset();
+            jumpOpportunity.Reset();
+            ObserveGround(simulationTime);
         }
 
         private void OnDisable()
         {
             SetDepthConstraint(originalFreezePositionX);
             moveInput = Vector2.zero;
-            jumpHeld = false;
-            jumpRequested = false;
+            jumpInput.Reset();
+            jumpOpportunity.Reset();
             jumpCutRequested = false;
             jumpInProgress = false;
         }
@@ -74,6 +82,8 @@ namespace DimensionTraveler.Player
             airAcceleration = PlayerMotorMath.SanitizeRate(airAcceleration);
             airDeceleration = PlayerMotorMath.SanitizeRate(airDeceleration);
             PlayerJumpMath.SanitizeHeights(ref maximumJumpHeight, ref minimumJumpHeight);
+            coyoteTime = JumpInputState.SanitizeTimeWindow(coyoteTime);
+            jumpBufferTime = JumpInputState.SanitizeTimeWindow(jumpBufferTime);
         }
 
         // Used by an external input provider when no InputReader is assigned.
@@ -84,17 +94,14 @@ namespace DimensionTraveler.Player
 
         public void SetJumpInput(bool held)
         {
-            SubmitJumpInput(new JumpInput(held, held && !jumpHeld, !held && jumpHeld));
+            SubmitJumpInput(new JumpInput(held, held && !jumpInput.IsHeld, !held && jumpInput.IsHeld));
         }
 
         public void SubmitJumpInput(JumpInput input)
         {
-            // Check eligibility when the input arrives, not after a later landing.
-            if (input.WasPressed && IsGrounded)
-                jumpRequested = true;
-            if (input.WasReleased || (jumpHeld && !input.IsHeld))
+            if (input.WasReleased || (jumpInput.IsHeld && !input.IsHeld))
                 jumpCutRequested = true;
-            jumpHeld = input.IsHeld;
+            jumpInput.Submit(input, simulationTime);
         }
 
         private void Update()
@@ -105,13 +112,20 @@ namespace DimensionTraveler.Player
 
         private void FixedUpdate()
         {
-            Simulate(inputReader != null ? inputReader.MoveInput : moveInput, Time.fixedDeltaTime);
+            Simulate(inputReader != null ? inputReader.MoveInput : moveInput,
+                Time.fixedDeltaTime, Time.fixedTimeAsDouble);
         }
 
         // Kept separate from Unity's callback for future physics scheduling.
         // Call only at the physics update stage, instead of the automatic FixedUpdate.
         public void Simulate(Vector2 input, float deltaTime)
         {
+            Simulate(input, deltaTime, simulationTime + Mathf.Max(0f, deltaTime));
+        }
+
+        public void Simulate(Vector2 input, float deltaTime, double gameplayTime)
+        {
+            simulationTime = System.Math.Max(simulationTime, gameplayTime);
             ApplyDepthConstraint();
             var direction = testMovementMode == PlayerMovementMode.ThreeD && movementCamera == null
                 ? Vector3.zero
@@ -131,26 +145,48 @@ namespace DimensionTraveler.Player
 
         private Vector3 ApplyJump(Vector3 velocity)
         {
-            if (IsGrounded)
+            var actuallyGrounded = IsGrounded;
+            ObserveGround(simulationTime);
+            if (actuallyGrounded)
                 jumpInProgress = false;
 
-            if (jumpRequested && IsGrounded && body.useGravity
-                && PlayerJumpMath.CalculateInitialSpeed(maximumJumpHeight, Physics.gravity.y) > 0f)
+            // Actual ground has priority; grace is considered only when actual ground is absent.
+            var canJump = jumpOpportunity.CanJump(actuallyGrounded, simulationTime, coyoteTime);
+            var hasRequest = jumpInput.HasValidRequest(simulationTime, jumpBufferTime);
+            if (hasRequest && canJump && body.useGravity
+                && PlayerJumpMath.CalculateInitialSpeed(maximumJumpHeight, Physics.gravity.y) > 0f
+                && jumpInput.TryConsumeRequest(simulationTime, jumpBufferTime, out var requestReleased))
             {
                 velocity = PlayerJumpMath.StartJump(velocity, maximumJumpHeight, Physics.gravity.y);
                 jumpInProgress = true;
-                // A release before a fresh press must not shorten the new jump.
-                // A complete tap ending released must still cut on this same step.
-                jumpCutRequested = !jumpHeld;
+                jumpCutRequested = requestReleased;
+                jumpOpportunity.Consume();
                 groundContact.ClearOnJump();
             }
-            // Requests live for one physics step only, including requests that cannot execute.
-            jumpRequested = false;
 
             if (jumpInProgress && jumpCutRequested)
                 velocity = PlayerJumpMath.CutJump(velocity, minimumJumpHeight, maximumJumpHeight, Physics.gravity.y);
             jumpCutRequested = false;
+            jumpInput.CompletePhysicsStep(simulationTime, jumpBufferTime);
             return velocity;
+        }
+
+        private void ObserveGround(double now)
+        {
+            if (jumpOpportunity.ObserveGround(IsGrounded, now, body.linearVelocity.y > 0.1f))
+                jumpInput.NotifyLanding(now, jumpBufferTime);
+        }
+
+        private void OnGroundedChanged(bool grounded)
+        {
+            if (body != null)
+                ObserveGround(System.Math.Max(simulationTime, Time.timeAsDouble));
+        }
+
+        private void OnDestroy()
+        {
+            if (groundContact != null)
+                groundContact.GroundedChanged -= OnGroundedChanged;
         }
 
         private void ApplyDepthConstraint()

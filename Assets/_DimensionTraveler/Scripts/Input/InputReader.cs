@@ -68,7 +68,7 @@ namespace DimensionTraveler.Input
 
         private void OnJumpPressed(InputAction.CallbackContext context)
         {
-            jumpInput.SetHeld(true);
+            jumpInput.SetHeld(true, Time.timeAsDouble);
         }
 
         private void OnJumpReleased(InputAction.CallbackContext context)

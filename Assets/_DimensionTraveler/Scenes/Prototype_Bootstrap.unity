@@ -675,6 +675,8 @@ MonoBehaviour:
   airDeceleration: 32
   maximumJumpHeight: 2.2
   minimumJumpHeight: 0.9
+  coyoteTime: 0.1
+  jumpBufferTime: 0.1
 --- !u!114 &2108722030
 MonoBehaviour:
   m_ObjectHideFlags: 0

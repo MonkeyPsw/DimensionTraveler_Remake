@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -11,6 +12,9 @@ namespace DimensionTraveler.Player
     {
         private const float MinimumUpwardNormal = 0.65f;
         private readonly HashSet<Collider> floorContacts = new HashSet<Collider>();
+        private bool reportedGrounded;
+
+        public event Action<bool> GroundedChanged;
 
         public bool IsGrounded
         {
@@ -31,6 +35,7 @@ namespace DimensionTraveler.Player
         public void ClearOnJump()
         {
             floorContacts.Clear();
+            NotifyGroundedChange();
         }
 
         private void OnCollisionEnter(Collision collision)
@@ -46,11 +51,13 @@ namespace DimensionTraveler.Player
         private void OnCollisionExit(Collision collision)
         {
             floorContacts.Remove(collision.collider);
+            NotifyGroundedChange();
         }
 
         private void OnDisable()
         {
             floorContacts.Clear();
+            NotifyGroundedChange();
         }
 
         private void UpdateContact(Collision collision)
@@ -64,11 +71,22 @@ namespace DimensionTraveler.Player
                     if (collision.GetContact(i).normal.y >= MinimumUpwardNormal)
                     {
                         floorContacts.Add(collision.collider);
+                        NotifyGroundedChange();
                         return;
                     }
                 }
             }
             floorContacts.Remove(collision.collider);
+            NotifyGroundedChange();
+        }
+
+        private void NotifyGroundedChange()
+        {
+            var grounded = IsGrounded;
+            if (reportedGrounded == grounded)
+                return;
+            reportedGrounded = grounded;
+            GroundedChanged?.Invoke(grounded);
         }
     }
 }
