@@ -5,18 +5,16 @@ namespace DimensionTraveler.Grounding
     // Value snapshots expose observations, never a writable source of motor/jump permission.
     public readonly struct GroundState
     {
-        public bool IsGrounded { get; }
-        public Vector3 GroundNormal { get; }
-        public Collider GroundCollider { get; }
-        public bool IsContactBased { get; }
+        public SupportSurface SupportSurface { get; }
+        public bool IsGrounded => SupportSurface.IsValid;
+        public Vector3 GroundNormal => IsGrounded ? SupportSurface.Normal : Vector3.zero;
+        public Collider GroundCollider => IsGrounded ? SupportSurface.Collider : null;
+        public bool IsContactBased => IsGrounded;
         public GroundProbeResult Probe { get; }
 
-        internal GroundState(bool isGrounded, Vector3 normal, Collider collider, GroundProbeResult probe)
+        internal GroundState(SupportSurface supportSurface, GroundProbeResult probe)
         {
-            IsGrounded = isGrounded;
-            GroundNormal = isGrounded ? normal : Vector3.zero;
-            GroundCollider = isGrounded ? collider : null;
-            IsContactBased = isGrounded;
+            SupportSurface = supportSurface;
             Probe = probe;
         }
     }

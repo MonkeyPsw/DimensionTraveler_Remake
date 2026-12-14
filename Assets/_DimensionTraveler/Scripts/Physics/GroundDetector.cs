@@ -13,11 +13,18 @@ namespace DimensionTraveler.Grounding
         [SerializeField, Min(0f)] private float groundProbeDistance = GroundContactRules.DefaultProbeDistance;
         [SerializeField, Range(0.01f, 1f)] private float groundProbeRadiusScale = GroundContactRules.DefaultProbeRadiusScale;
         [SerializeField] private LayerMask groundLayerMask = UnityEngine.Physics.DefaultRaycastLayers;
+        [Tooltip("Required support ratio advantage in percentage points; 0.15 means 15 points.")]
+        [SerializeField, Range(0f, 1f)] private float supportSwitchHysteresis = SupportSurfaceSelector.DefaultHysteresis;
+        [Tooltip("Odd grid resolution 3..9, clipped to the footprint disk. 5 gives 13 samples.")]
+        [SerializeField, Range(3, 9)] private int supportSampleResolution = 5;
 
         private readonly Dictionary<(Collider Self, Collider Ground), ContactSupport> contacts
             = new Dictionary<(Collider, Collider), ContactSupport>();
         private readonly List<(Collider Self, Collider Ground)> expired = new List<(Collider, Collider)>();
         private readonly HashSet<(Collider Self, Collider Ground)> updatedPairs = new HashSet<(Collider, Collider)>();
+        private readonly Dictionary<Collider, Vector3> candidateNormals = new Dictionary<Collider, Vector3>();
+        private readonly List<SupportSurface> candidates = new List<SupportSurface>();
+        private readonly List<Vector3> footprintSamples = new List<Vector3>();
         private RaycastHit[] probeHits = new RaycastHit[16];
         private Rigidbody body;
         private Collider[] ownColliders;
@@ -25,6 +32,7 @@ namespace DimensionTraveler.Grounding
         private long physicsStep;
         private double preparedFixedTime = double.NegativeInfinity;
         private bool reportedGrounded;
+        private Collider retainedSupportCollider;
 
         public event Action<bool> GroundedChanged;
         public bool IsGrounded => State.IsGrounded;
@@ -56,6 +64,8 @@ namespace DimensionTraveler.Grounding
         {
             groundProbeDistance = GroundContactRules.SanitizeProbeDistance(groundProbeDistance);
             groundProbeRadiusScale = GroundContactRules.SanitizeProbeRadiusScale(groundProbeRadiusScale);
+            supportSwitchHysteresis = SupportSurfaceSelector.SanitizeHysteresis(supportSwitchHysteresis);
+            supportSampleResolution = SupportFootprint.SanitizeResolution(supportSampleResolution);
         }
 
         private void FixedUpdate() => PreparePhysicsStep();
@@ -69,6 +79,9 @@ namespace DimensionTraveler.Grounding
                 return;
             if (Time.inFixedTimeStep && preparedFixedTime == Time.fixedTimeAsDouble)
                 return;
+            // Only commit history from the previous completed physics stage. Reading State in
+            // an Enter callback must not let the first callback become the incumbent forever.
+            retainedSupportCollider = CalculateState().GroundCollider;
             preparedFixedTime = Time.inFixedTimeStep ? Time.fixedTimeAsDouble : double.NegativeInfinity;
             physicsStep++;
             expired.Clear();
@@ -84,6 +97,7 @@ namespace DimensionTraveler.Grounding
         public void InvalidateForJump()
         {
             contacts.Clear();
+            retainedSupportCollider = null;
             NotifyGroundedChange();
         }
 
@@ -107,6 +121,7 @@ namespace DimensionTraveler.Grounding
         private void OnDisable()
         {
             contacts.Clear();
+            retainedSupportCollider = null;
             probe = default;
             preparedFixedTime = double.NegativeInfinity;
             NotifyGroundedChange();
@@ -194,25 +209,40 @@ namespace DimensionTraveler.Grounding
         {
             if (!isActiveAndEnabled || body == null)
                 return default;
+            candidateNormals.Clear();
+            candidates.Clear();
             if (GroundContactRules.AllowsGrounding(body.linearVelocity.y))
             {
                 foreach (var entry in contacts)
                     if (IsCurrentSupport(entry.Key, entry.Value))
-                        return new GroundState(true,
-                            PhysicsRotation(entry.Key.Ground) * entry.Value.GroundNormal,
-                            entry.Key.Ground, probe);
+                    {
+                        var normal = PhysicsRotation(entry.Key.Ground) * entry.Value.GroundNormal;
+                        if (!candidateNormals.TryGetValue(entry.Key.Ground, out var previousNormal)
+                            || normal.y > previousNormal.y
+                            || (normal.y == previousNormal.y && (normal.x < previousNormal.x
+                                || (normal.x == previousNormal.x && normal.z < previousNormal.z))))
+                            candidateNormals[entry.Key.Ground] = normal;
+                    }
             }
-            return new GroundState(false, Vector3.zero, null, probe);
+            if (candidateNormals.Count == 0)
+                return new GroundState(default, probe);
+            footprintSamples.Clear();
+            var rayDistance = 0f;
+            if (TryGetOwnBounds(out var bounds))
+                rayDistance = SupportFootprint.BuildSamples(bounds, groundProbeRadiusScale,
+                    supportSampleResolution, groundProbeDistance, footprintSamples);
+            foreach (var candidate in candidateNormals)
+                candidates.Add(SupportSurfaceIdentity.Describe(candidate.Key, candidate.Value,
+                    SupportFootprint.CountSupportedSamples(candidate.Key, footprintSamples, rayDistance),
+                    footprintSamples.Count, body.position.x));
+            return new GroundState(SupportSurfaceSelector.Select(candidates, retainedSupportCollider,
+                supportSwitchHysteresis), probe);
         }
 
-        private void UpdateProbe()
+        private bool TryGetOwnBounds(out Bounds bounds)
         {
-            probe = default;
-            var distance = GroundContactRules.SanitizeProbeDistance(groundProbeDistance);
-            if (distance <= 0f || body == null)
-                return;
             var hasBounds = false;
-            var bounds = new Bounds();
+            bounds = new Bounds();
             foreach (var collider in ownColliders)
             {
                 if (!IsOwnCollider(collider))
@@ -223,7 +253,14 @@ namespace DimensionTraveler.Grounding
                     bounds.Encapsulate(collider.bounds);
                 hasBounds = true;
             }
-            if (!hasBounds)
+            return hasBounds;
+        }
+
+        private void UpdateProbe()
+        {
+            probe = default;
+            var distance = GroundContactRules.SanitizeProbeDistance(groundProbeDistance);
+            if (distance <= 0f || body == null || !TryGetOwnBounds(out var bounds))
                 return;
             var radius = Mathf.Min(bounds.extents.x, bounds.extents.z)
                 * GroundContactRules.SanitizeProbeRadiusScale(groundProbeRadiusScale);
@@ -264,6 +301,17 @@ namespace DimensionTraveler.Grounding
                 return;
             reportedGrounded = grounded;
             GroundedChanged?.Invoke(grounded);
+        }
+
+        private void OnDrawGizmosSelected()
+        {
+            if (!Application.isPlaying)
+                return;
+            var support = State.SupportSurface;
+            if (!support.IsValid)
+                return;
+            Gizmos.color = Color.cyan;
+            Gizmos.DrawWireCube(support.Collider.bounds.center, support.Collider.bounds.size);
         }
     }
 }

@@ -76,7 +76,7 @@ namespace DimensionTraveler.Tests
                 Physics.SyncTransforms();
                 Assert.That(Physics.Raycast(floor.transform.position + Vector3.up * 2f,
                     Vector3.down, out var hit, 3f), Is.True);
-                var state = new GroundState(false, Vector3.up, hit.collider, new GroundProbeResult(hit, 0f));
+                var state = new GroundState(default, new GroundProbeResult(hit, 0f));
                 Assert.That(state.Probe.HasCandidate, Is.True);
                 Assert.That(state.Probe.Collider, Is.EqualTo(hit.collider));
                 Assert.That(state.IsGrounded, Is.False);
