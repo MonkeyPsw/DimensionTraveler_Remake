@@ -16,10 +16,12 @@ namespace DimensionTraveler.Tests
         private Gamepad gamepad;
         private InputReader reader;
         private Rigidbody body;
+        private SimulatedInputSettingsScope inputSettings;
 
         [UnitySetUp]
         public IEnumerator SetUp()
         {
+            inputSettings = new SimulatedInputSettingsScope();
             keyboard = InputSystem.AddDevice<Keyboard>();
             gamepad = InputSystem.AddDevice<Gamepad>();
             yield return SceneManager.LoadSceneAsync(
@@ -36,6 +38,7 @@ namespace DimensionTraveler.Tests
                 reader.enabled = false;
             InputSystem.RemoveDevice(keyboard);
             InputSystem.RemoveDevice(gamepad);
+            inputSettings?.Dispose();
             yield return null;
         }
 

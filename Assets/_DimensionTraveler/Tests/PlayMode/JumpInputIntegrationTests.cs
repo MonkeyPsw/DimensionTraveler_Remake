@@ -18,10 +18,12 @@ namespace DimensionTraveler.Tests
         private InputReader reader;
         private PlayerMotor motor;
         private Rigidbody body;
+        private SimulatedInputSettingsScope inputSettings;
 
         [UnitySetUp]
         public IEnumerator SetUp()
         {
+            inputSettings = new SimulatedInputSettingsScope();
             keyboard = InputSystem.AddDevice<Keyboard>();
             gamepad = InputSystem.AddDevice<Gamepad>();
             yield return SceneManager.LoadSceneAsync(
@@ -39,6 +41,7 @@ namespace DimensionTraveler.Tests
                 reader.enabled = false;
             InputSystem.RemoveDevice(keyboard);
             InputSystem.RemoveDevice(gamepad);
+            inputSettings?.Dispose();
             yield return null;
         }
 
@@ -47,6 +50,69 @@ namespace DimensionTraveler.Tests
             for (var i = 0; i < 150 && !motor.IsGrounded; i++)
                 yield return new WaitForFixedUpdate();
             Assert.That(motor.IsGrounded, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator ShortTapReachesAutomaticMotorAcrossModesAndPhysicsIntervals()
+        {
+            var originalInterval = Time.fixedDeltaTime;
+            var originalMode = motor.MovementMode;
+            var originalCamera = motor.MovementCamera.rotation;
+            var reports = new System.Collections.Generic.List<string>();
+            try
+            {
+                foreach (var interval in new[] { 0.01f, 0.02f, 0.05f })
+                foreach (var mode in new[] { PlayerMovementMode.TwoD, PlayerMovementMode.ThreeD })
+                {
+                    Time.fixedDeltaTime = interval;
+                    motor.MovementMode = mode;
+                    motor.MovementCamera.rotation = Quaternion.Euler(40f, 0f, 0f);
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                    InputSystem.Update();
+                    yield return null;
+                    body.position = new Vector3(0f, 3f, 0f);
+                    body.linearVelocity = Vector3.zero;
+                    motor.GetComponent<TemporaryGroundContact>().ClearOnJump();
+                    yield return WaitForGround();
+                    var startY = body.position.y;
+                    var apex = startY;
+                    var leftGround = false;
+                    var landed = false;
+                    // Both events are processed before the next automatic FixedUpdate.
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                    InputSystem.Update();
+                    Assert.That(reader.JumpHeld, Is.False);
+                    var deadline = Time.timeAsDouble + 2d;
+                    while (Time.timeAsDouble < deadline)
+                    {
+                        yield return new WaitForFixedUpdate();
+                        apex = Mathf.Max(apex, body.position.y);
+                        leftGround |= body.linearVelocity.y > 0.1f;
+                        if (leftGround && motor.IsGrounded)
+                        {
+                            landed = true;
+                            break;
+                        }
+                    }
+                    Assert.That(leftGround && landed, Is.True, $"Short tap lost: {mode}, dt={interval}");
+                    Assert.That(apex - startY, Is.GreaterThan(0.6f).And.LessThan(1f));
+                    var restUntil = Time.timeAsDouble + 0.16d;
+                    while (Time.timeAsDouble < restUntil)
+                    {
+                        yield return new WaitForFixedUpdate();
+                        Assert.That(motor.IsGrounded, Is.True, "A consumed tap cannot repeat.");
+                    }
+                    reports.Add($"{mode}, dt={interval:F2}, height={apex - startY:F6}, oneJump=true");
+                }
+                System.IO.File.WriteAllLines("Logs/Task006/AutomaticInputIntervals.txt", reports);
+            }
+            finally
+            {
+                Time.fixedDeltaTime = originalInterval;
+                motor.MovementMode = originalMode;
+                motor.MovementCamera.rotation = originalCamera;
+            }
         }
 
         [UnityTest]
