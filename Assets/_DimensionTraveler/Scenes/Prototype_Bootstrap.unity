@@ -688,7 +688,12 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 44caff9e1f2d3af409a713c0b28e6d2c, type: 3}
   m_Name:
-  m_EditorClassIdentifier: DimensionTraveler.Runtime::DimensionTraveler.Player.TemporaryGroundContact
+  m_EditorClassIdentifier: DimensionTraveler.Runtime::DimensionTraveler.Grounding.GroundDetector
+  groundProbeDistance: 0.08
+  groundProbeRadiusScale: 0.9
+  groundLayerMask:
+    serializedVersion: 2
+    m_Bits: 4294967291
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

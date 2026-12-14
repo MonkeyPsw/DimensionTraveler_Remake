@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using DimensionTraveler.Player;
+using DimensionTraveler.Grounding;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -16,7 +17,7 @@ namespace DimensionTraveler.Tests
         private GameObject floor;
         private Rigidbody body;
         private PlayerMotor motor;
-        private TemporaryGroundContact contact;
+        private GroundDetector contact;
         private Transform cameraReference;
 
         [SetUp]
@@ -37,7 +38,7 @@ namespace DimensionTraveler.Tests
             body = player.AddComponent<Rigidbody>();
             body.constraints = RigidbodyConstraints.FreezeRotation;
             motor = player.AddComponent<PlayerMotor>();
-            contact = player.GetComponent<TemporaryGroundContact>();
+            contact = player.GetComponent<GroundDetector>();
             // Exercise the same public physics stage explicitly, instead of also running automatic FixedUpdate.
             motor.enabled = false;
             var reference = new GameObject("Air Movement Camera Reference");

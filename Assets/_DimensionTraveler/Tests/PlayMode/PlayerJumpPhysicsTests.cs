@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using DimensionTraveler.Player;
+using DimensionTraveler.Grounding;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -18,7 +19,7 @@ namespace DimensionTraveler.Tests
         private GameObject obstacle;
         private Rigidbody body;
         private PlayerMotor motor;
-        private TemporaryGroundContact contact;
+        private GroundDetector contact;
 
         [UnitySetUp]
         public IEnumerator SetUp()
@@ -31,7 +32,7 @@ namespace DimensionTraveler.Tests
             body = player.AddComponent<Rigidbody>();
             body.constraints = RigidbodyConstraints.FreezeRotation;
             motor = player.AddComponent<PlayerMotor>();
-            contact = player.GetComponent<TemporaryGroundContact>();
+            contact = player.GetComponent<GroundDetector>();
             cameraReference = new GameObject("Jump Test Camera Reference");
             motor.MovementCamera = cameraReference.transform;
             yield return WaitForGround();
@@ -203,7 +204,7 @@ namespace DimensionTraveler.Tests
             body.useGravity = false;
             body.position = new Vector3(200f, 4f, 200f);
             body.linearVelocity = Vector3.zero;
-            contact.ClearOnJump();
+            contact.InvalidateForJump();
             obstacle = GameObject.CreatePrimitive(PrimitiveType.Cube);
             obstacle.transform.position = ceiling ? new Vector3(200f, 5.4f, 200f) : new Vector3(200f, 4f, 200.6f);
             obstacle.transform.localScale = ceiling ? new Vector3(10f, 1f, 10f) : new Vector3(10f, 10f, 1f);

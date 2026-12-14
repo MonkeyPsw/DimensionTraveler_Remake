@@ -1,10 +1,11 @@
 using DimensionTraveler.Input;
+using DimensionTraveler.Grounding;
 using UnityEngine;
 
 namespace DimensionTraveler.Player
 {
     [DisallowMultipleComponent]
-    [RequireComponent(typeof(Rigidbody), typeof(TemporaryGroundContact))]
+    [RequireComponent(typeof(Rigidbody), typeof(GroundDetector))]
     public sealed class PlayerMotor : MonoBehaviour
     {
         [SerializeField] private InputReader inputReader;
@@ -23,7 +24,7 @@ namespace DimensionTraveler.Player
         [SerializeField, Min(0f)] private float jumpBufferTime = 0.1f;
 
         private Rigidbody body;
-        private TemporaryGroundContact groundContact;
+        private GroundDetector groundContact;
         private Vector2 moveInput;
         private bool originalFreezePositionX;
         private readonly JumpInputState jumpInput = new JumpInputState();
@@ -32,8 +33,7 @@ namespace DimensionTraveler.Player
         private bool jumpCutRequested;
         private bool jumpInProgress;
 
-        public bool IsGrounded => groundContact != null && groundContact.IsGrounded
-            && body.linearVelocity.y <= 0.1f;
+        public bool IsGrounded => groundContact != null && groundContact.IsGrounded;
 
         public PlayerMovementMode MovementMode
         {
@@ -50,7 +50,7 @@ namespace DimensionTraveler.Player
         private void Awake()
         {
             body = GetComponent<Rigidbody>();
-            groundContact = GetComponent<TemporaryGroundContact>();
+            groundContact = GetComponent<GroundDetector>();
             groundContact.GroundedChanged += OnGroundedChanged;
         }
 
@@ -125,6 +125,7 @@ namespace DimensionTraveler.Player
 
         public void Simulate(Vector2 input, float deltaTime, double gameplayTime)
         {
+            groundContact.PreparePhysicsStep();
             simulationTime = System.Math.Max(simulationTime, gameplayTime);
             ApplyDepthConstraint();
             var direction = testMovementMode == PlayerMovementMode.ThreeD && movementCamera == null
@@ -161,7 +162,7 @@ namespace DimensionTraveler.Player
                 jumpInProgress = true;
                 jumpCutRequested = requestReleased;
                 jumpOpportunity.Consume();
-                groundContact.ClearOnJump();
+                groundContact.InvalidateForJump();
             }
 
             if (jumpInProgress && jumpCutRequested)

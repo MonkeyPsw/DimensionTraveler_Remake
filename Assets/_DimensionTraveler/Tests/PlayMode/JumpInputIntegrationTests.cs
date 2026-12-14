@@ -2,6 +2,7 @@ using System.Collections;
 using System.Linq;
 using DimensionTraveler.Input;
 using DimensionTraveler.Player;
+using DimensionTraveler.Grounding;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -72,7 +73,7 @@ namespace DimensionTraveler.Tests
                     yield return null;
                     body.position = new Vector3(0f, 3f, 0f);
                     body.linearVelocity = Vector3.zero;
-                    motor.GetComponent<TemporaryGroundContact>().ClearOnJump();
+                    motor.GetComponent<GroundDetector>().InvalidateForJump();
                     yield return WaitForGround();
                     var startY = body.position.y;
                     var apex = startY;

@@ -1,6 +1,7 @@
 using System.Linq;
 using DimensionTraveler.Input;
 using DimensionTraveler.Player;
+using DimensionTraveler.Grounding;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -28,6 +29,12 @@ namespace DimensionTraveler.Tests
                 var motor = player.GetComponent<PlayerMotor>();
                 Assert.That(reader, Is.Not.Null);
                 Assert.That(motor, Is.Not.Null);
+                var detector = player.GetComponent<GroundDetector>();
+                Assert.That(detector, Is.Not.Null);
+                var detectorSettings = new SerializedObject(detector);
+                Assert.That(detectorSettings.FindProperty("groundProbeDistance").floatValue, Is.EqualTo(0.08f));
+                Assert.That(detectorSettings.FindProperty("groundProbeRadiusScale").floatValue, Is.EqualTo(0.9f));
+                Assert.That(detectorSettings.FindProperty("groundLayerMask").intValue & 1, Is.EqualTo(1));
                 Assert.That(motor.MovementMode, Is.EqualTo(PlayerMovementMode.TwoD));
                 Assert.That(motor.MovementCamera, Is.EqualTo(roots.Single(go => go.name == "Main Camera").transform));
                 Assert.That(new SerializedObject(motor).FindProperty("inputReader").objectReferenceValue, Is.EqualTo(reader));
