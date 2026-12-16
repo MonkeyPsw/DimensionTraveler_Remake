@@ -15,6 +15,9 @@ namespace DimensionTraveler.Grounding
         public float SupportRatio => SampleCount > 0 ? (float)SupportedSampleCount / SampleCount : 0f;
         public float DepthDistance { get; }
         public Transform Transform => Collider != null ? Collider.transform : null;
+        // Live metadata lookup; existing contact snapshot and selection values stay unchanged.
+        public SupportSurfaceIdentity SourceIdentity => Collider != null
+            ? Collider.GetComponent<SupportSurfaceIdentity>() : null;
 
         internal SupportSurface(Collider collider, string id, string colliderKey, bool hasExplicitId,
             Vector3 normal, int supportedSamples, int sampleCount, float depthDistance)

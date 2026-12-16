@@ -1,0 +1,186 @@
+# GroundDetector — 실제 접지와 지지 발판
+
+Task 007~009의 접지/지지 선택과 Task 010의 메타데이터 연결을 설명한다. 기준은 Unity 6000.7.0f1의 현재 소스와 `Prototype_Bootstrap` 직렬화 설정이다. 이번 문서 작업에서는 테스트를 재실행하거나 코드/씬을 변경하지 않았다.
+
+## 목적과 상태의 경계
+
+`GroundDetector`는 실제 3D 충돌 접촉에서 현재 지지 가능한 Collider들을 수집하고, 그중 하나를 지지 발판으로 선택한다. SphereCast는 진단용 보조 탐색이다. Rigidbody 이동/점프 속도를 바꾸거나 코요테/버퍼 시간을 소유하지 않는다.
+
+| 상태 | 현재 구현 |
+| --- | --- |
+| 실제 접지 | `GroundState.IsGrounded`, 선택된 SupportSurface가 유효한가 |
+| 현재 지지 발판 | `GroundState.SupportSurface`, 실제 접촉 후보 중 선택한 개별 Collider |
+| 코요테 점프 가능 상태 | PlayerMotor의 `CoyoteJumpState`, 실제 접지 해제 후에도 잠시 가능 |
+| 버퍼 입력 요청 | PlayerMotor의 `JumpInputState`, 아직 실행/만료되지 않은 누름 요청 |
+| 근처 바닥 탐색 | `GroundState.Probe`, 현재 지지 발판이나 점프 자격을 뜻하지 않음 |
+
+**현재 GroundState에서 IsGrounded=false이면 SupportSurface는 default이며 Collider=null이다.** 코요테 기회나 버퍼 요청을 위해 과거 발판을 현재 상태에 남기지 않는다. 점프 정책은 [PlayerMotor.md](PlayerMotor.md), 투영 원본 데이터는 [WorldProjection.md](WorldProjection.md)를 참고한다.
+
+## 관련 클래스와 구조
+
+아래 클래스는 `DimensionTraveler.Grounding`, 기존 `DimensionTraveler.Runtime` 어셈블리에 있다.
+
+| 소스 | 책임 |
+| --- | --- |
+| [GroundDetector.cs](../Assets/_DimensionTraveler/Scripts/Physics/GroundDetector.cs) | 접촉 수명, 보조 탐색, 후보 구성, State 계산 및 이벤트 |
+| [GroundState.cs](../Assets/_DimensionTraveler/Scripts/Physics/GroundState.cs) | 읽기 전용 `GroundState`와 `GroundProbeResult` |
+| [GroundContactRules.cs](../Assets/_DimensionTraveler/Scripts/Physics/GroundContactRules.cs) | 법선/상승 속도/Collider 조건과 탐색값 정리 |
+| [SupportSurface.cs](../Assets/_DimensionTraveler/Scripts/Physics/SupportSurface.cs) | 개별 지지 발판 관측값 |
+| [SupportSurfaceIdentity.cs](../Assets/_DimensionTraveler/Scripts/Physics/SupportSurfaceIdentity.cs) | 논리 ID, ColliderKey, Describe 및 원본 메타데이터 |
+| [SupportFootprint.cs](../Assets/_DimensionTraveler/Scripts/Physics/SupportFootprint.cs) | 발자국 샘플 구성과 Collider별 지지 수 계산, internal |
+| [SupportSurfaceSelector.cs](../Assets/_DimensionTraveler/Scripts/Physics/SupportSurfaceSelector.cs) | 초기 순위 및 이전 발판 유지, internal |
+
+Detector는 같은 객체의 Rigidbody를 요구한다. `Awake`에서 body와 자식 Collider 배열 `ownColliders`를 얻는다. `contacts` 사전 키는 `(Self Collider, Ground Collider)` 쌍이므로 복합 플레이어의 한 Collider Exit가 다른 Collider의 지지를 모두 지우지 않도록 한다.
+
+`ContactSupport`는 두 물체의 접촉 기준점, 바닥 기준 법선과 마지막 갱신 단계 `Step`을 보관한다. `retainedSupportCollider`는 이전 완료 물리 단계의 선택 이력이다. `State`는 저장된 고정 필드가 아니라 매번 `CalculateState()`를 호출하는 읽기 전용 속성이다.
+
+## GroundState와 스냅샷의 의미
+
+| GroundState 속성 | 의미 |
+| --- | --- |
+| `SupportSurface` | 해당 관측 시 선택된 발판 |
+| `IsGrounded` | `SupportSurface.IsValid`에서 계산 |
+| `GroundNormal` | 접지 중 발판 법선, 아니면 Vector3.zero |
+| `GroundCollider` | 접지 중 발판 Collider, 아니면 null |
+| `IsContactBased` | 현재 구현에서는 IsGrounded와 동일 |
+| `Probe` | 독립 보조 탐색 결과 |
+
+`GroundProbeResult`는 `HasCandidate`, `Collider`, `Point`, `Normal`, `Distance`를 가진다. Distance는 SphereCast 이동 거리에서 시작 리프트를 빼고 0 이상으로 만든 진단값이다. 플레이어 Capsule과 발판 사이의 실제 분리 거리로 해석하면 안 된다.
+
+GroundState와 SupportSurface는 readonly 값 스냅샷이다. 예전에 저장한 SupportSurface의 `IsValid`는 생성 시 Collider가 있었는지를 담는 고정 값으로, 이후 비활성화/파괴를 계속 감시하지 않는다. 현재 접지는 새 `detector.State`를 조회해야 한다. `Transform`과 `SourceIdentity`처럼 참조에서 계산하는 속성은 현재 객체 상태를 읽는다.
+
+## 실제 충돌 기반 접지 조건
+
+`OnCollisionEnter`와 `OnCollisionStay`는 모두 `UpdateContact`로 연결한다. 접촉점마다 다음 조건을 검사한다.
+
+- body의 유한한 Y 속도가 `MaximumGroundedUpwardSpeed=0.1m/s` 이하이다. 정확히 0.1은 허용한다.
+- 자체 Collider는 이 body에 연결되고, enabled/activeInHierarchy이며 Trigger가 아니다.
+- 상대 Collider는 존재하고 enabled/activeInHierarchy이며 Trigger가 아니고, groundLayerMask에 포함된다. 같은 body 및 플레이어 Transform 자식은 제외한다.
+- 법선의 모든 성분이 유한하고 `normal.y >= MinimumUpwardNormal=0.65`이다. 벽/천장은 지지가 되지 않는다.
+
+Collider 쌍마다 갱신 콜백 안의 첫 유효 접촉 하나로 충분하다. 이는 발판 우선순위가 아니다. 같은 바닥 Collider를 여러 자체 Collider가 지지하면 법선 Y가 더 큰 관측을 쓰고, Y 동률은 X/Z 비교로 정리한다.
+
+기록을 다시 사용할 때도 `IsCurrentSupport`가 Collider 상태, 현재 법선, 접촉 기준점의 현재 분리를 확인한다. 허용 분리는 두 Collider의 contactOffset 합 +0.001m이다. Rigidbody가 있는 Collider는 시각 보간 Transform보다 Rigidbody.position/rotation을 기준으로 접촉 기준점을 변환한다.
+
+깨어 있는 접촉 기록은 단계 차이 1까지만 허용하며 갱신되지 않으면 만료한다. Sleep 중에는 Stay가 없을 수 있으므로 양측 body가 잠든 조건(상대가 정적이면 허용)과 기하 유효성을 만족하는 기록은 유지한다. 비활성화, 파괴, Trigger 변경과 접촉 기준점 이동은 Exit 콜백을 기다리지 않고 새 State 계산에서 걸러진다.
+
+## SphereCast 보조 탐색
+
+`UpdateProbe`는 현재 Scene의 PhysicsScene에서 아래 방향 SphereCast를 한다. 활성 자체 Collider들의 합친 월드 AABB로 시작점과 반지름을 계산한다.
+
+- 반지름: `Min(bounds.extents.x, bounds.extents.z) * groundProbeRadiusScale`
+- 시작점 Y: `bounds.min.y + radius + 0.04`
+- 탐색 길이: `groundProbeDistance + 0.04`
+- Trigger 무시, 동일 groundLayerMask와 지지 법선/상대 Collider 조건 적용
+
+초기 겹침의 합성 법선을 피하려고 hit.distance<=0인 결과를 제외하고 가장 가까운 유효 결과를 보관한다. 히트 배열은 처음 16개이며 꽉 차면 2배로 늘려 다시 탐색한다. `groundProbeDistance=0`은 Probe만 끄며 실제 접지 판정은 유지한다.
+
+Probe 후보가 있어도 실제 유효 접촉 후보가 없으면 `new GroundState(default, probe)`를 반환한다. 근처 하단 발판, 상승 중 탐색, 꼭대기에서 Y 속도가 0이 되는 상황만으로 접지나 코요테 기회를 복원하지 않는다.
+
+## SupportSurface와 Identity
+
+SupportSurface는 `Collider`, `Id`, `ColliderKey`, `HasExplicitId`, `Normal`, `SupportedSampleCount`, `SampleCount`, `SupportRatio`, `DepthDistance`, `Transform`, `SourceIdentity`, `IsValid`를 제공한다. SupportRatio는 샘플 수가 0이면 0, 아니면 지지 수/전체 수다.
+
+`SupportSurfaceIdentity.Describe`는 Collider와 **같은 GameObject**의 Identity를 읽는다. 명시 ID `surfaceId`를 Trim한 `SurfaceId`로 쓰며, 없으면 `hierarchy:` + ColliderKey를 사용한다. ColliderKey는 씬 경로(없으면 씬 이름), 조상 이름과 sibling index, 같은 객체의 Collider 컴포넌트 순서로 만든다. Instance ID와 콜백 관측 순서를 정렬 키로 쓰지 않는다.
+
+같은 객체의 여러 Collider는 논리 ID가 같지만 ColliderKey와 샘플 점수는 각각 다르다. 부모 Identity는 자식 Collider에 자동 적용되지 않으며, 같은 ID의 Collider 점수를 합쳐 한 후보로 만들지도 않는다. ID가 중복되어도 접지는 유지하고 ColliderKey로 동률을 해결한다. 계층 변경에 따라 키가 달라질 수 있으므로 영구 원본 ID로 저장하지 않는다.
+
+Task 010 확장에는 `SourceObject`, `GetSourceColliders`, `OwnsCollider`, `TryGetSourceDepth`, `IsProjectionSourceValid` 및 깊이 설정 필드가 있다. 현재 접지는 깊이 설정이 없어도 가능하다. 투영용 ID 유일성 정책은 접지보다 엄격하며 [WorldProjection.md](WorldProjection.md)에 정의한다.
+
+## 후보 수집과 13개 샘플
+
+```mermaid
+flowchart TD
+    A[실제 Collision Enter/Stay] --> B[Collider 쌍별 유효 접촉 기록]
+    B --> C[CalculateState: 현재도 유효한 바닥 Collider만 수집]
+    C --> D[플레이어 AABB의 발자국 샘플]
+    D --> E[각 후보 Collider.Raycast로 지지 수 계산]
+    E --> F[Describe: ID, 법선, 비율과 깊이 거리]
+    F --> G[Select: 순위와 이전 발판 히스테리시스]
+    G --> H[GroundState]
+    I[SphereCast 보조 탐색] --> H
+```
+
+`SupportFootprint.BuildSamples`는 정규화 X/Z 격자를 단위 원 내부로 잘라 같은 가중치의 점을 만든다. 기본 해상도 5는 5×5 중 **13개 점**이다. 3/7/9 해상도는 각각 5/29/49개이며 설정을 3~9의 홀수로 정리한다.
+
+격자를 22.5도 돌려 축 정렬 경계에서 한 행이 동시에 넘어가는 현상을 줄이고, AABB의 X/Z extents와 radiusScale로 배치한다. 레이는 바닥보다 `Max(extents.x, extents.z)*1.2 +0.04`만큼 높은 곳에서 아래로 내린다. 탐색 길이에는 이 리프트와 probe distance를 포함한다.
+
+`CountSupportedSamples`는 **이미 실제 접촉이 확인된 후보 Collider 각각에** 직접 Raycast한다. Scene의 첫 히트가 겹친 다른 후보를 가리지 않으며 레이만 맞는 하단 발판을 새 후보로 추가하지 않는다. 각 히트에도 지지 법선 조건을 적용한다.
+
+비율은 물리 접촉 면적이 아닌 발자국의 근사 점유도다. 실제 접촉이 있으면 샘플 0개도 유효한 후보다. 샘플 실패를 접지 상실로 바꾸지 않는다.
+
+## 선택 순위와 15%포인트 히스테리시스
+
+이전 발판이 없을 때의 `SupportSurfaceSelector.IsBetter` 순서는 다음과 같다.
+
+1. SupportRatio가 큰 후보
+2. `DepthDistance = Abs(collider.bounds.center.x - body.position.x)`가 작은 후보
+3. Id의 Ordinal 오름차순
+4. ColliderKey의 Ordinal 오름차순
+
+DepthDistance는 **Collider AABB 중심 기준 거리**다. Task 010의 명시적 원본 기준 깊이를 사용하지 않는다.
+
+`Select`는 위 순위의 best를 구한 뒤, 이전 **동일 Collider 참조**가 아직 후보에 있으면 `best.SupportRatio - previous.SupportRatio <= supportSwitchHysteresis + 0.000001` 동안 이전 발판을 유지한다. 기본값 0.15는 상대 15% 증가가 아니라 **15%포인트** 우위다. 예를 들어 50%→65%는 유지하고, 50%→66%는 변경한다. 같은 비율에서 더 가까운 깊이나 더 작은 ID만으로 이전 발판을 빼앗지 않는다.
+
+13개 기본 샘플에서 1개 우위는 약 7.69%포인트, 2개는 약 15.38%포인트다. 모든 Collider가 같은 샘플 집합의 전체 수를 사용한다. 이전 Collider가 제거/비활성화되거나 후보에서 사라지면 히스테리시스 대기를 적용하지 않고 남은 best로 바꾼다. 후보가 없으면 접지와 현재 SupportSurface를 함께 해제한다.
+
+## 물리 콜백과 선택 이력 갱신
+
+Detector의 `DefaultExecutionOrder(-100)` FixedUpdate는 `PreparePhysicsStep()`을 호출한다. Motor.Simulate도 동일 메서드를 사용한다. 자동 FixedUpdate 안의 같은 fixed time 호출은 중복 제거하지만, 물리 루프 밖의 수동 호출은 각각 새 준비로 취급한다.
+
+1. 이전 완료 물리 관측으로 `CalculateState().GroundCollider`를 구해 retainedSupportCollider에 확정한다.
+2. physicsStep을 증가시키고 만료/무효 접촉을 제거한다.
+3. Probe와 접지 변화 통지를 갱신한다.
+4. Motor가 점프를 실행하면 `InvalidateForJump()`가 contacts와 retainedSupportCollider를 즉시 지운다. Probe는 남을 수 있으나 접지를 만들지 않는다.
+5. 실제 물리 뒤 Enter/Stay는 쌍별 접촉을 갱신하고, Exit는 해당 바닥의 오래된 쌍만 제거해 같은 단계에 갱신한 다른 자체 Collider 기록을 보존한다.
+6. 콜백은 Probe와 접지 변화 통지도 갱신한다. OnDisable은 접촉/이력/Probe를 지우고, OnEnable은 body를 깨워 새 충돌 갱신을 받을 수 있게 한다.
+
+`State` 읽기는 선택 이력을 확정하지 않는다. Enter 콜백 중 첫 부분 상태를 읽었다고 그것이 다음 콜백의 영구 우선 발판이 되지 않는다. 착지 초기에 이력이 없으므로 best를 새로 고르고, 안정적으로 접지된 단계 이후에만 히스테리시스를 적용한다.
+
+`GroundedChanged`는 실제 접지 bool이 바뀔 때만 통지한다. 접지 상태를 유지한 A→B 선택 변경 자체는 이 이벤트 대상이 아니다. State getter는 현재 기하 유효성을 계산하지만 그 읽기만으로 이벤트를 발생시키지는 않는다. 이벤트는 PreparePhysicsStep/충돌/무효화/비활성화의 통지 지점에서 발생한다.
+
+## PlayerMotor 연결
+
+Motor는 `GroundedChanged`에 구독하고 `ObserveGround`를 호출한다. 매 Simulate에서도 접지를 관측하므로 실제 접지와 코요테 기회를 별도로 갱신한다. 새 착지를 관측하면 점프 버퍼의 `NotifyLanding`을 호출한다.
+
+접지 없이 점프 가능한 코요테 동안에는 State의 발판이 비어 있다. 착지 전 버퍼 입력도 발판을 만들지 않는다. 점프 실행 직후 새 물리 시뮬레이션 전이라도 State는 접지=false/발판=default여야 하며, 착지는 새 실제 접촉으로만 복원한다.
+
+## Inspector와 프로젝트 설정
+
+| 필드 | C# 기본값 | Bootstrap 직렬화 값 |
+| --- | --- | --- |
+| `groundProbeDistance` | 0.08m | 0.08 |
+| `groundProbeRadiusScale` | 0.9 | 0.9 |
+| `groundLayerMask` | Physics.DefaultRaycastLayers | m_Bits=4294967291(0xFFFFFFFB, Ignore Raycast 레이어 2 제외) |
+| `supportSwitchHysteresis` | 0.15 | 0.15 |
+| `supportSampleResolution` | 5 | 5 |
+
+법선 0.65와 상승 속도 0.1은 GroundContactRules 상수이며 Inspector 필드가 아니다. 탐색 거리 음수는 0, 비유한 값은 기본값으로 정리한다. 반지름 비율은 0.01~1, 비유한 값은 0.9다. 히스테리시스는 0~1, 비유한 값은 0.15다.
+
+Bootstrap은 Trigger 아닌 3D CapsuleCollider와 3D 발판을 사용한다. 프로젝트 Fixed Timestep=0.02초, 중력=(0,-9.81,0), 자동 물리 모드는 FixedUpdate이고 `m_AutoSyncTransforms=0`이다. groundLayerMask가 곧 2D/3D 전환용 충돌 레이어 설정인 것은 아니다. 현재 별도 투영 레이어나 전환 처리는 없다.
+
+## 테스트 범위와 미검증 항목
+
+이번 문서화에서는 재실행하지 않았다. 개수와 통과 여부는 Task 010 당시 [FullFinalResults.json](../Logs/Task010/FullFinalResults.json)의 저장 기록을 참조한다. 당시 전체 325개가 통과했으며, 아래 fixture는 서로 다른 수준의 근거다.
+
+| 구분 | fixture | 범위 |
+| --- | --- | --- |
+| EditMode | `GroundDetectorTests` 28 | 법선 0.65/속도 0.1 경계, Collider 제외 조건, Probe와 실제 접지 분리, 읽기 전용 관측 |
+| EditMode | `SupportSurfaceSelectionTests` 27 | 15%포인트/동률, 순열, ID 누락/중복/복수 Collider, 샘플 개수/대칭/근사 |
+| PlayMode | `GroundDetectorPhysicsTests` 25 | 실제 충돌, 벽/천장/Trigger, Probe 후보만 있는 공중, 실제 착지, Sleep/Exit/복합 자체 Collider, 제거/순간이동/마스크/경사 |
+| PlayMode | `SupportSurfacePhysicsTests` 22 | 경계 정지/전환, 생성/콜백 순서, 좁은 발판과 하단 후보, 이전 발판 무효화와 점프 후 재선택 |
+| PlayMode | `GroundSupportMotorIntegrationTests` 12 | 경계 점프/버퍼 착지, 만료 코요테 후 실제 하단 접촉, 모드 변경과 벽/Trigger 및 발판 제거 |
+
+Task 010의 `ProjectionDataTests`는 같은 Identity와 투영 원본 조회의 호환성을 추가 확인한다. `WorldProjectionPhysicsTests`는 원본 물리와 Motor 유지 검증이며 실제 생성된 투영 Collider 접촉의 증거는 아니다.
+
+독립 PhysicsScene 및 현재 기본 형상의 테스트다. 모든 PhysX 내부 콜백 순서, 복잡한 비정형/동적 이동 지형과 모든 플랫폼을 포괄하지 않는다. `GroundState.IsGrounded`와 `SupportSurface.IsValid`의 단순 비교는 같은 데이터의 일관성 검사이므로 실제 접촉의 독립 증거와 구분한다. Task 009 통합 테스트는 별도 접촉 관찰자도 사용한다.
+
+## 현재 제약과 World Projection 연동
+
+- 발자국은 자체 Collider의 합친 월드 AABB 근사다. 실제 접촉 면적, Collider별 정확한 발바닥 또는 일반 메시의 최적 지지 깊이를 구하지 않는다.
+- `ownColliders`는 Awake에서 캐시되며 목록 자동 갱신이 없다. 이후 추가된 자체 Collider는 접촉 소유 조건을 통과할 수 있지만 Probe/샘플용 bounds 목록에 자동 편입되지 않는다. 이는 소스에서 확인한 제약이며 이번 작업에서 새 실패를 재현하거나 수정하지 않았다.
+- 이동 발판 속도 전달, 경사면 전용 모터, 네트워크 결정성 및 범용 Physics Coordinator는 구현하지 않았다.
+- 원본 접지의 ID 누락/중복 허용 규칙과 ProjectionMapping의 누락/중복 거부 규칙은 책임이 다른 의도된 차이다.
+- GroundDetector는 현재 `ProjectionMapping`을 호출하지 않는다. 투영 Collider 접촉에서 원본 후보를 얻거나 깊이를 고르는 경로는 아직 없다.
+- `SupportSurface.SourceIdentity`는 같은 객체의 Identity만 읽는다. ProjectionMapping은 Identity가 붙은 표현 Collider의 등록을 거부하므로, 향후 투영 표현에 기존 Identity를 그대로 붙이는 것만으로 두 시스템이 연결되지는 않는다. 별도 조회 연결과 다중 원본 후보 정책을 설계/검증해야 한다.
+- 향후 원본/투영 충돌 표현을 교체할 때 contacts/retainedSupportCollider 및 Probe의 유효성, 물리 단계와 실제 재착지 순서를 관리해야 한다. 코요테 상태를 접지나 발판 잔존으로 구현하면 안 된다.
