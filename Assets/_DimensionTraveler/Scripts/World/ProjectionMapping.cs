@@ -133,5 +133,31 @@ namespace DimensionTraveler.World
 
         public bool UnbindProjection(Collider representation) => !ReferenceEquals(representation, null)
             && projections.Remove(representation);
+
+        // Reverse lookup derives from the same validated bindings, without a second registry.
+        public bool TryGetProjections(Collider sourceCollider, out IReadOnlyList<Collider> representations)
+        {
+            representations = Array.Empty<Collider>();
+            if (!TryGetSourceData(sourceCollider, out _))
+                return false;
+            var found = new List<Collider>();
+            foreach (var entry in projections)
+            {
+                if (!TryGetProjectionSources(entry.Key, out var data))
+                    continue;
+                foreach (var candidate in data)
+                    if (candidate.SourceCollider == sourceCollider)
+                    {
+                        found.Add(entry.Key);
+                        break;
+                    }
+            }
+            if (found.Count == 0)
+                return false;
+            found.Sort((a, b) => StringComparer.Ordinal.Compare(
+                SupportSurfaceIdentity.GetColliderKey(a), SupportSurfaceIdentity.GetColliderKey(b)));
+            representations = found.AsReadOnly();
+            return true;
+        }
     }
 }
