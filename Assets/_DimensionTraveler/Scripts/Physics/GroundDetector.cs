@@ -2,9 +2,13 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using Unity.Collections;
+using DimensionTraveler.World;
 
 namespace DimensionTraveler.Grounding
 {
+    public enum GroundGeometryMode { Original, Projected }
+
     [DefaultExecutionOrder(-100)]
     [DisallowMultipleComponent]
     [RequireComponent(typeof(Rigidbody))]
@@ -17,6 +21,24 @@ namespace DimensionTraveler.Grounding
         [SerializeField, Range(0f, 1f)] private float supportSwitchHysteresis = SupportSurfaceSelector.DefaultHysteresis;
         [Tooltip("Odd grid resolution 3..9, clipped to the footprint disk. 5 gives 13 samples.")]
         [SerializeField, Range(3, 9)] private int supportSampleResolution = 5;
+        [SerializeField] private GroundGeometryMode geometryMode;
+        [SerializeField] private WorldProjectionGenerator projectionGenerator;
+
+        public GroundGeometryMode GeometryMode => geometryMode;
+        public WorldProjectionGenerator ProjectionGenerator => projectionGenerator;
+
+        // Development setup hook. No physical simulation, player repositioning or dimension transition.
+        public void ConfigureGeometry(GroundGeometryMode mode, WorldProjectionGenerator generator = null)
+        {
+            geometryMode = mode;
+            projectionGenerator = generator;
+            contacts.Clear();
+            retainedSupportCollider = null;
+            probe = default;
+            preparedFixedTime = double.NegativeInfinity;
+            if (body != null) body.WakeUp();
+            NotifyGroundedChange();
+        }
 
         private readonly Dictionary<(Collider Self, Collider Ground), ContactSupport> contacts
             = new Dictionary<(Collider, Collider), ContactSupport>();
@@ -54,6 +76,7 @@ namespace DimensionTraveler.Grounding
 
         private void OnEnable()
         {
+            UnityEngine.Physics.ContactEvent += UpdateContactBatch;
             // Re-enabled sleeping bodies need a fresh collision callback after OnDisable cleared
             // their records; otherwise Stay can remain absent indefinitely.
             if (body != null)
@@ -120,6 +143,7 @@ namespace DimensionTraveler.Grounding
 
         private void OnDisable()
         {
+            UnityEngine.Physics.ContactEvent -= UpdateContactBatch;
             contacts.Clear();
             retainedSupportCollider = null;
             probe = default;
@@ -138,23 +162,65 @@ namespace DimensionTraveler.Grounding
                 var key = (contact.thisCollider, contact.otherCollider);
                 if (updatedPairs.Add(key))
                     contacts.Remove(key);
-                if (!GroundContactRules.AllowsGrounding(body.linearVelocity.y)
-                        || !IsOwnCollider(contact.thisCollider)
-                        || !GroundContactRules.IsSupportCollider(contact.otherCollider, body, groundLayerMask)
-                        || !GroundContactRules.IsSupportNormal(contact.normal))
-                    continue;
-                // One valid contact per collider pair suffices. This is not platform ranking.
-                if (!contacts.ContainsKey(key))
-                    contacts[key] = new ContactSupport
-                    {
-                        SelfPoint = ToLocalPoint(contact.thisCollider, contact.point),
-                        GroundPoint = ToLocalPoint(contact.otherCollider, contact.point),
-                        GroundNormal = Quaternion.Inverse(PhysicsRotation(contact.otherCollider)) * contact.normal,
-                        Step = physicsStep
-                    };
+                RecordContact(contact.thisCollider, contact.otherCollider, contact.point, contact.normal);
             }
             UpdateProbe();
             NotifyGroundedChange();
+        }
+
+        // Unity publishes this read-only, transform-synchronized batch before individual collision
+        // messages. Refresh all real pairs first so Exit(A) cannot expose stale B before Stay(B).
+        // OnCollisionStay remains present to request contacts and retain the ordinary message path.
+        private void UpdateContactBatch(PhysicsScene scene, NativeArray<ContactPairHeader>.ReadOnly headers)
+        {
+            if (!isActiveAndEnabled || body == null || scene != gameObject.scene.GetPhysicsScene()) return;
+            var id = body.GetEntityId();
+            var changed = false;
+            updatedPairs.Clear();
+            for (var h = 0; h < headers.Length; h++)
+            {
+                var header = headers[h];
+                if (header.bodyEntityId != id && header.otherBodyEntityId != id) continue;
+                for (var j = 0; j < header.pairCount; j++)
+                {
+                    var pair = header.GetContactPair(j);
+                    var first = pair.collider;
+                    var second = pair.otherCollider;
+                    var ownFirst = first != null && first.attachedRigidbody == body;
+                    var self = ownFirst ? first : second;
+                    var ground = ownFirst ? second : first;
+                    if (self == null || ground == null) continue;
+                    var key = (self, ground);
+                    if (updatedPairs.Add(key)) contacts.Remove(key);
+                    changed = true;
+                    if (pair.isCollisionExit) continue;
+                    for (var k = 0; k < pair.contactCount; k++)
+                    {
+                        var contact = pair.GetContactPoint(k);
+                        RecordContact(self, ground, contact.position, contact.normal * (ownFirst ? 1f : -1f));
+                    }
+                }
+            }
+            if (!changed) return;
+            UpdateProbe();
+            NotifyGroundedChange();
+        }
+
+        private void RecordContact(Collider self, Collider ground, Vector3 point, Vector3 normal)
+        {
+            if (!GroundContactRules.AllowsGrounding(body.linearVelocity.y) || !IsOwnCollider(self)
+                || !GroundContactRules.IsSupportCollider(ground, body, groundLayerMask)
+                || !IsGeometryCandidate(ground) || !GroundContactRules.IsSupportNormal(normal)) return;
+            var key = (self, ground);
+            // One valid contact per pair suffices; sampling and platform ranking stay unchanged.
+            if (contacts.ContainsKey(key)) return;
+            contacts[key] = new ContactSupport
+            {
+                SelfPoint = ToLocalPoint(self, point),
+                GroundPoint = ToLocalPoint(ground, point),
+                GroundNormal = Quaternion.Inverse(PhysicsRotation(ground)) * normal,
+                Step = physicsStep
+            };
         }
 
         private bool IsOwnCollider(Collider collider)
@@ -166,7 +232,8 @@ namespace DimensionTraveler.Grounding
         private bool IsCurrentSupport((Collider Self, Collider Ground) pair, ContactSupport support)
         {
             if (!IsOwnCollider(pair.Self)
-                || !GroundContactRules.IsSupportCollider(pair.Ground, body, groundLayerMask))
+                || !GroundContactRules.IsSupportCollider(pair.Ground, body, groundLayerMask)
+                || !IsGeometryCandidate(pair.Ground))
                 return false;
             var normal = PhysicsRotation(pair.Ground) * support.GroundNormal;
             if (!GroundContactRules.IsSupportNormal(normal))
@@ -232,9 +299,19 @@ namespace DimensionTraveler.Grounding
                 rayDistance = SupportFootprint.BuildSamples(bounds, groundProbeRadiusScale,
                     supportSampleResolution, groundProbeDistance, footprintSamples);
             foreach (var candidate in candidateNormals)
-                candidates.Add(SupportSurfaceIdentity.Describe(candidate.Key, candidate.Value,
-                    SupportFootprint.CountSupportedSamples(candidate.Key, footprintSamples, rayDistance),
-                    footprintSamples.Count, body.position.x));
+            {
+                var supported = SupportFootprint.CountSupportedSamples(candidate.Key, footprintSamples, rayDistance);
+                if (geometryMode == GroundGeometryMode.Projected)
+                {
+                    var link = candidate.Key.GetComponent<ProjectionColliderLink>();
+                    if (link != null && link.TryGetContactSource(out var source))
+                        candidates.Add(new SupportSurface(candidate.Key, link, source, candidate.Value,
+                            supported, footprintSamples.Count, body.position.x));
+                }
+                else
+                    candidates.Add(SupportSurfaceIdentity.Describe(candidate.Key, candidate.Value,
+                        supported, footprintSamples.Count, body.position.x));
+            }
             return new GroundState(SupportSurfaceSelector.Select(candidates, retainedSupportCollider,
                 supportSwitchHysteresis), probe);
         }
@@ -287,6 +364,7 @@ namespace DimensionTraveler.Grounding
                 // Initial overlaps have synthetic normals, so they are not ground candidates.
                 if (hit.distance <= 0f || hit.distance >= nearest
                     || !GroundContactRules.IsSupportCollider(hit.collider, body, groundLayerMask)
+                    || !IsGeometryCandidate(hit.collider)
                     || !GroundContactRules.IsSupportNormal(hit.normal))
                     continue;
                 nearest = hit.distance;
@@ -301,6 +379,15 @@ namespace DimensionTraveler.Grounding
                 return;
             reportedGrounded = grounded;
             GroundedChanged?.Invoke(grounded);
+        }
+
+        private bool IsGeometryCandidate(Collider collider)
+        {
+            if (collider == null) return false;
+            var link = collider.GetComponent<ProjectionColliderLink>();
+            if (geometryMode == GroundGeometryMode.Original) return link == null;
+            return geometryMode == GroundGeometryMode.Projected && projectionGenerator != null
+                && link != null && link.Owner == projectionGenerator && link.TryGetContactSource(out _);
         }
 
         private void OnDrawGizmosSelected()

@@ -1,6 +1,6 @@
 # GroundDetector — 실제 접지와 지지 발판
 
-Task 007~009의 접지/지지 선택과 Task 010의 메타데이터 연결을 설명한다. 기준은 Unity 6000.7.0f1의 현재 소스와 `Prototype_Bootstrap` 직렬화 설정이다. 이번 문서 작업에서는 테스트를 재실행하거나 코드/씬을 변경하지 않았다.
+Task 007~009의 접지/지지 선택, Task 010의 메타데이터 및 Task 012의 투영 접촉 연결을 설명한다. 기준은 Unity 6000.7.0f1의 현재 소스와 씬 설정이다. 이전 Task 010 저장 결과와 Task 012에서 실제 실행한 결과는 구분한다.
 
 ## 목적과 상태의 경계
 
@@ -47,16 +47,18 @@ Detector는 같은 객체의 Rigidbody를 요구한다. `Awake`에서 body와 �
 
 `GroundProbeResult`는 `HasCandidate`, `Collider`, `Point`, `Normal`, `Distance`를 가진다. Distance는 SphereCast 이동 거리에서 시작 리프트를 빼고 0 이상으로 만든 진단값이다. 플레이어 Capsule과 발판 사이의 실제 분리 거리로 해석하면 안 된다.
 
-GroundState와 SupportSurface는 readonly 값 스냅샷이다. 예전에 저장한 SupportSurface의 `IsValid`는 생성 시 Collider가 있었는지를 담는 고정 값으로, 이후 비활성화/파괴를 계속 감시하지 않는다. 현재 접지는 새 `detector.State`를 조회해야 한다. `Transform`과 `SourceIdentity`처럼 참조에서 계산하는 속성은 현재 객체 상태를 읽는다.
+GroundState와 SupportSurface는 readonly 값 스냅샷이다. 원본 접촉의 IsValid는 생성 시 Collider가 있었는지를 담는 기존 규약을 유지한다. 투영 접촉의 IsValid는 여기에 현재 원본/투영 매핑 유효성도 요구한다. 어느 경우든 스냅샷 자체가 플레이어의 현재 접촉을 감시하는 것은 아니므로 현재 접지는 새 `detector.State`를 읽는다. 투영 매핑이 무효가 되면 예전 투영 스냅샷의 SourceIdentity/SourceCollider는 null, 깊이 조회는 false가 된다. 캡처한 Id 문자열은 과거 값으로 남을 수 있다.
 
 ## 실제 충돌 기반 접지 조건
 
-`OnCollisionEnter`와 `OnCollisionStay`는 모두 `UpdateContact`로 연결한다. 접촉점마다 다음 조건을 검사한다.
+Task 012-B부터 `Physics.ContactEvent`의 `UpdateContactBatch`가 같은 물리 단계의 실제 접촉 묶음을 먼저 갱신한다. `OnCollisionEnter`와 `OnCollisionStay`의 `UpdateContact` 경로도 유지한다. 두 경로 모두 같은 `RecordContact`를 사용해 접촉점마다 다음 조건을 검사한다.
 
 - body의 유한한 Y 속도가 `MaximumGroundedUpwardSpeed=0.1m/s` 이하이다. 정확히 0.1은 허용한다.
 - 자체 Collider는 이 body에 연결되고, enabled/activeInHierarchy이며 Trigger가 아니다.
 - 상대 Collider는 존재하고 enabled/activeInHierarchy이며 Trigger가 아니고, groundLayerMask에 포함된다. 같은 body 및 플레이어 Transform 자식은 제외한다.
 - 법선의 모든 성분이 유한하고 `normal.y >= MinimumUpwardNormal=0.65`이다. 벽/천장은 지지가 되지 않는다.
+
+Task 012의 `IsGeometryCandidate`는 이 물리 조건을 완화하지 않고 지형 모드에 맞는 표현만 추가로 허용한다. 기본 `Original`에서는 생성된 ProjectionColliderLink를 가진 Collider를 제외한다. `Projected`에서는 설정한 생성기가 소유하고 활성 충돌과 유효한 단일 원본 매핑을 가진 투영 Collider만 허용한다. 같은 검사를 접촉 갱신, 캐시 재검증과 Probe 후보 필터에 사용한다.
 
 Collider 쌍마다 갱신 콜백 안의 첫 유효 접촉 하나로 충분하다. 이는 발판 우선순위가 아니다. 같은 바닥 Collider를 여러 자체 Collider가 지지하면 법선 Y가 더 큰 관측을 쓰고, Y 동률은 X/Z 비교로 정리한다.
 
@@ -79,7 +81,7 @@ Probe 후보가 있어도 실제 유효 접촉 후보가 없으면 `new GroundSt
 
 ## SupportSurface와 Identity
 
-SupportSurface는 `Collider`, `Id`, `ColliderKey`, `HasExplicitId`, `Normal`, `SupportedSampleCount`, `SampleCount`, `SupportRatio`, `DepthDistance`, `Transform`, `SourceIdentity`, `IsValid`를 제공한다. SupportRatio는 샘플 수가 0이면 0, 아니면 지지 수/전체 수다.
+SupportSurface는 기존 관측값에 `IsProjected`, `SourceCollider`, `HasValidSourceMapping`, `TryGetSourceDepth`를 추가했다. `Collider`와 `Transform`은 항상 실제 접촉 표현을 가리킨다. 투영 접촉의 Id/SourceCollider/SourceIdentity/깊이는 ProjectionMapping의 원본 데이터이며 투영 X=0을 원본 깊이로 쓰지 않는다. HasValidSourceMapping은 투영 매핑의 상태이며 일반 원본 접촉에서는 false다. SupportRatio는 샘플 수가 0이면 0, 아니면 지지 수/전체 수다.
 
 `SupportSurfaceIdentity.Describe`는 Collider와 **같은 GameObject**의 Identity를 읽는다. 명시 ID `surfaceId`를 Trim한 `SurfaceId`로 쓰며, 없으면 `hierarchy:` + ColliderKey를 사용한다. ColliderKey는 씬 경로(없으면 씬 이름), 조상 이름과 sibling index, 같은 객체의 Collider 컴포넌트 순서로 만든다. Instance ID와 콜백 관측 순서를 정렬 키로 쓰지 않는다.
 
@@ -118,7 +120,7 @@ flowchart TD
 3. Id의 Ordinal 오름차순
 4. ColliderKey의 Ordinal 오름차순
 
-DepthDistance는 **Collider AABB 중심 기준 거리**다. Task 010의 명시적 원본 기준 깊이를 사용하지 않는다.
+DepthDistance는 **원본 Collider AABB 중심 기준 거리**다. 일반 접촉은 실제 Collider, 투영 접촉은 매핑된 원본 Collider의 중심 X를 사용한다. 명시적 기준점의 SourceDepth를 순위 계산에 새로 도입하지 않는다. 투영 ColliderKey도 원본 Collider의 기존 키를 사용해 생성된 표현 이름/생성 순서가 동률을 결정하지 않게 한다.
 
 `Select`는 위 순위의 best를 구한 뒤, 이전 **동일 Collider 참조**가 아직 후보에 있으면 `best.SupportRatio - previous.SupportRatio <= supportSwitchHysteresis + 0.000001` 동안 이전 발판을 유지한다. 기본값 0.15는 상대 15% 증가가 아니라 **15%포인트** 우위다. 예를 들어 50%→65%는 유지하고, 50%→66%는 변경한다. 같은 비율에서 더 가까운 깊이나 더 작은 ID만으로 이전 발판을 빼앗지 않는다.
 
@@ -132,8 +134,9 @@ Detector의 `DefaultExecutionOrder(-100)` FixedUpdate는 `PreparePhysicsStep()`�
 2. physicsStep을 증가시키고 만료/무효 접촉을 제거한다.
 3. Probe와 접지 변화 통지를 갱신한다.
 4. Motor가 점프를 실행하면 `InvalidateForJump()`가 contacts와 retainedSupportCollider를 즉시 지운다. Probe는 남을 수 있으나 접지를 만들지 않는다.
-5. 실제 물리 뒤 Enter/Stay는 쌍별 접촉을 갱신하고, Exit는 해당 바닥의 오래된 쌍만 제거해 같은 단계에 갱신한 다른 자체 Collider 기록을 보존한다.
-6. 콜백은 Probe와 접지 변화 통지도 갱신한다. OnDisable은 접촉/이력/Probe를 지우고, OnEnable은 body를 깨워 새 충돌 갱신을 받을 수 있게 한다.
+5. 실제 물리/Transform 동기화 후 ContactEvent의 UpdateContactBatch가 이 PhysicsScene과 body에 해당하는 모든 실제 Enter/Stay/Exit 쌍을 반영한 뒤 Probe와 접지 변화를 통지한다. native 버퍼를 보관하지 않고 점/법선/갱신 단계 값만 복사한다.
+6. 그 뒤 개별 Enter/Stay도 같은 RecordContact로 갱신하고, Exit는 해당 바닥의 오래된 쌍만 제거한다. 묶음에서 이미 갱신된 새 발판/다른 자체 Collider의 기록은 보존한다. 그래서 Exit(A)→Stay(B) 순서 사이에 과거 B 접촉점의 수평 이동을 분리로 오인해 false 이벤트를 내지 않는다.
+7. OnDisable은 ContactEvent 구독을 해제하고 접촉/이력/Probe를 지운다. OnEnable은 구독하고 body를 깨워 새 충돌 갱신을 받을 수 있게 한다. OnCollisionStay 메서드는 실제 접촉 보고 요청과 기존 메시지 경로를 위해 유지하며 providesContacts를 변경하지 않는다.
 
 `State` 읽기는 선택 이력을 확정하지 않는다. Enter 콜백 중 첫 부분 상태를 읽었다고 그것이 다음 콜백의 영구 우선 발판이 되지 않는다. 착지 초기에 이력이 없으므로 best를 새로 고르고, 안정적으로 접지된 단계 이후에만 히스테리시스를 적용한다.
 
@@ -154,14 +157,16 @@ Motor는 `GroundedChanged`에 구독하고 `ObserveGround`를 호출한다. 매 
 | `groundLayerMask` | Physics.DefaultRaycastLayers | m_Bits=4294967291(0xFFFFFFFB, Ignore Raycast 레이어 2 제외) |
 | `supportSwitchHysteresis` | 0.15 | 0.15 |
 | `supportSampleResolution` | 5 | 5 |
+| `geometryMode` | `Original`(0) | 미직렬화, 기본 Original |
+| `projectionGenerator` | null | 미직렬화, 기본 null |
 
 법선 0.65와 상승 속도 0.1은 GroundContactRules 상수이며 Inspector 필드가 아니다. 탐색 거리 음수는 0, 비유한 값은 기본값으로 정리한다. 반지름 비율은 0.01~1, 비유한 값은 0.9다. 히스테리시스는 0~1, 비유한 값은 0.15다.
 
-Bootstrap은 Trigger 아닌 3D CapsuleCollider와 3D 발판을 사용한다. 프로젝트 Fixed Timestep=0.02초, 중력=(0,-9.81,0), 자동 물리 모드는 FixedUpdate이고 `m_AutoSyncTransforms=0`이다. groundLayerMask가 곧 2D/3D 전환용 충돌 레이어 설정인 것은 아니다. 현재 별도 투영 레이어나 전환 처리는 없다.
+Bootstrap은 Trigger 아닌 3D CapsuleCollider와 3D 발판을 사용한다. 프로젝트 Fixed Timestep=0.02초, 중력=(0,-9.81,0), 자동 물리 모드는 FixedUpdate이고 `m_AutoSyncTransforms=0`이다. groundLayerMask가 곧 차원 전환의 충돌 설정인 것은 아니다. 개발용 씬의 ProjectionPlayground가 플레이어 Collider 필터와 GroundGeometryMode를 별도로 설정하며 전역 충돌 행렬은 바꾸지 않는다.
 
 ## 테스트 범위와 미검증 항목
 
-이번 문서화에서는 재실행하지 않았다. 개수와 통과 여부는 Task 010 당시 [FullFinalResults.json](../Logs/Task010/FullFinalResults.json)의 저장 기록을 참조한다. 당시 전체 325개가 통과했으며, 아래 fixture는 서로 다른 수준의 근거다.
+아래 기존 fixture 개수는 Task 010 당시 [FullFinalResults.json](../Logs/Task010/FullFinalResults.json)의 기록이다. 당시 전체 325개가 통과했다. Task 012는 기존 369개 전체와 신규 투영 연동 테스트를 별도로 실행했으며 결과는 [WorldProjection.md](WorldProjection.md)의 Task 012 절에 기록했다.
 
 | 구분 | fixture | 범위 |
 | --- | --- | --- |
@@ -181,6 +186,32 @@ Task 010의 `ProjectionDataTests`는 같은 Identity와 투영 원본 조회의 
 - `ownColliders`는 Awake에서 캐시되며 목록 자동 갱신이 없다. 이후 추가된 자체 Collider는 접촉 소유 조건을 통과할 수 있지만 Probe/샘플용 bounds 목록에 자동 편입되지 않는다. 이는 소스에서 확인한 제약이며 이번 작업에서 새 실패를 재현하거나 수정하지 않았다.
 - 이동 발판 속도 전달, 경사면 전용 모터, 네트워크 결정성 및 범용 Physics Coordinator는 구현하지 않았다.
 - 원본 접지의 ID 누락/중복 허용 규칙과 ProjectionMapping의 누락/중복 거부 규칙은 책임이 다른 의도된 차이다.
-- GroundDetector는 현재 `ProjectionMapping`을 호출하지 않는다. 투영 Collider 접촉에서 원본 후보를 얻거나 깊이를 고르는 경로는 아직 없다.
-- `SupportSurface.SourceIdentity`는 같은 객체의 Identity만 읽는다. ProjectionMapping은 Identity가 붙은 표현 Collider의 등록을 거부하므로, 향후 투영 표현에 기존 Identity를 그대로 붙이는 것만으로 두 시스템이 연결되지는 않는다. 별도 조회 연결과 다중 원본 후보 정책을 설계/검증해야 한다.
+- Task 012에서는 ProjectionColliderLink를 통해 생성기의 현재 ProjectionMapping을 읽는다. 투영 객체에 원본 Identity나 ID를 복제하지 않는다.
+- 단일 투영 표현에 여러 원본이 바인딩되면 접지 연결은 거부한다. 현재 생성기는 원본 Collider당 표현 하나이며, 서로 다른 표현이 겹치는 경우 기존 선택기를 그대로 쓴다. 다중 원본 하나의 표현에 대한 별도 선택 정책은 없다.
 - 향후 원본/투영 충돌 표현을 교체할 때 contacts/retainedSupportCollider 및 Probe의 유효성, 물리 단계와 실제 재착지 순서를 관리해야 한다. 코요테 상태를 접지나 발판 잔존으로 구현하면 안 된다.
+
+## Task 012의 지형 모드와 무효화
+
+`ConfigureGeometry(GroundGeometryMode mode, WorldProjectionGenerator generator = null)`는 접지 해석의 개발용 설정 훅이다. contacts/이전 발판/Probe와 준비 시각을 지우고 body를 깨워 새 접촉을 받는다. 물리를 실행하거나 플레이어 위치를 바꾸지 않는다. 실제 차원 전환 API가 아니다.
+
+Projected 모드의 접촉은 다음 경로로 해석한다.
+
+```text
+실제 Collision ContactPoint.otherCollider
+→ ProjectionColliderLink.Owner
+→ Owner.Mapping.TryGetProjectionSources(실제 Collider)
+→ 단일 원본의 ProjectionSourceData 및 생성기 소유권/가용성 확인
+→ 실제 Collider에 대한 기존 13개 샘플
+→ 원본 ID/ColliderKey/깊이 거리의 SupportSurface
+→ 기존 SupportSurfaceSelector
+```
+
+Link는 생성기의 최신 Mapping을 읽으므로 Refresh로 Mapping 인스턴스가 교체되어도 과거 레지스트리를 사용하지 않는다. 원본/투영 비활성화와 파괴, ID 누락/중복, 매핑 해제와 생성기 정리는 Exit 없이도 새 State에서 제외한다. 생성기도 다음 준비 단계에 무효 객체를 제거한다.
+
+완전 중첩에서는 실제 접촉한 Collider만 후보다. 샘플은 접촉 후보를 추가하지 않으며 모든 겹친 Collider의 동일 접촉점을 보장하지 않는다. 현재 환경에서 생성 순서를 바꾼 테스트는 양쪽 실제 접촉, 동률 A 선택 및 선택 표현 제거 후 B 재평가를 확인했다. 다른 PhysX/플랫폼의 접촉 다양성은 보장하지 않는다.
+
+## Task 012-B의 접촉 보정과 책임 경계
+
+동높이 투영 Box의 내부 모서리 충돌로 실제 상승과 접지 해제가 발생한 결함은 GroundDetector 조건을 바꾸지 않고 물리 접촉 법선 단계에서 개선했다. ProjectionContactFilter는 등록된 플레이어/생성기의 기하학적으로 확정된 내부 상단 모서리만 처리한다. 정상 벽/단차/외곽과 점프/낙하는 기존 판정을 따른다. 이 컴포넌트가 GroundState, 접촉 캐시 또는 발판 선택 결과를 직접 작성하지 않는다.
+
+현재 문서의 속도/법선 기준, IsCurrentSupport의 분리/수명 검사, 실제 접촉 후보, 13개 샘플과 15%포인트 히스테리시스는 그대로다. 보정된 실제 접촉은 UpdateContactBatch/UpdateContact의 공유 RecordContact로 들어오며 매핑과 원본 정보 조회도 같다. 물리적인 들뜸을 없앤 뒤 추가로 발견한 콜백 중간 false 알림은 실제 접촉 묶음의 선갱신으로 해결했다. 과거 State를 강제로 유지하거나 이벤트를 숨긴 것이 아니다. 상세 A/B 실험, 수명/스레드 규칙과 검증 결과는 [WorldProjection.md](WorldProjection.md)의 Task 012-B 절을 참고한다.

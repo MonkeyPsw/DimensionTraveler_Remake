@@ -12,6 +12,7 @@ namespace DimensionTraveler.World
     public sealed class WorldProjectionGenerator : MonoBehaviour
     {
         public const string CollisionLayerName = "WorldProjection";
+        public const int CollisionOverridePriority = 64;
         private const int DormantLayer = 2; // Ignore Raycast: preserves existing default grounding probes.
 
         [SerializeField] private SupportSurfaceIdentity[] sourceIdentities = Array.Empty<SupportSurfaceIdentity>();
@@ -19,10 +20,19 @@ namespace DimensionTraveler.World
         [SerializeField] private bool drawGizmos = true;
         [SerializeField, TextArea(2, 8)] private string lastReport;
 
-        private readonly Dictionary<Collider, BoxCollider> generated = new Dictionary<Collider, BoxCollider>();
+        private readonly Dictionary<Collider, ProjectionColliderLink> generated
+            = new Dictionary<Collider, ProjectionColliderLink>();
         private readonly List<Collider> removed = new List<Collider>();
         private Transform generatedRoot;
         private bool collisionsEnabled;
+        private ProjectionContactFilter contactFilter;
+
+        // Registration is scoped to this generator and released by the development setup owner.
+        internal IDisposable RegisterProjectionPlayer(Rigidbody body)
+        {
+            if (contactFilter == null) contactFilter = new ProjectionContactFilter(this);
+            return contactFilter.Register(body);
+        }
 
         public ProjectionMapping Mapping { get; private set; }
         public int GeneratedCount => generated.Count;
@@ -56,7 +66,11 @@ namespace DimensionTraveler.World
         }
 
         private void OnDisable() => ClearProjections();
-        private void OnDestroy() => ClearProjections();
+        private void OnDestroy()
+        {
+            ClearProjections();
+            contactFilter?.Dispose();
+        }
 
         /// <summary>Explicit authoring refresh, not continuous geometry tracking. Keeps unchanged shapes.</summary>
         public bool RefreshProjections()
@@ -68,8 +82,8 @@ namespace DimensionTraveler.World
                 ClearProjections();
                 return false;
             }
-            foreach (var representation in generated.Values)
-                Mapping?.UnbindProjection(representation);
+            foreach (var record in generated.Values)
+                if (!ReferenceEquals(record, null)) Mapping?.UnbindProjection(record.Representation);
             Mapping = new ProjectionMapping(sourceIdentities ?? Array.Empty<SupportSurfaceIdentity>());
             var wanted = new HashSet<Collider>();
             var seen = new HashSet<SupportSurfaceIdentity>();
@@ -106,17 +120,21 @@ namespace DimensionTraveler.World
                         continue;
                     }
                     var created = false;
-                    if (!generated.TryGetValue(source, out var representation) || representation == null)
+                    if (!generated.TryGetValue(source, out var record) || record == null || record.Representation == null)
                     {
+                        RemoveProjection(source);
                         EnsureRoot();
                         var go = new GameObject("Projected_" + identity.SurfaceId + "_" + generated.Count);
                         go.SetActive(false);
                         go.hideFlags = HideFlags.DontSave;
                         go.transform.SetParent(generatedRoot, false);
-                        representation = go.AddComponent<BoxCollider>();
-                        generated[source] = representation;
+                        var shape = go.AddComponent<BoxCollider>();
+                        record = go.AddComponent<ProjectionColliderLink>();
+                        record.Initialize(this, shape);
+                        generated[source] = record;
                         created = true;
                     }
+                    var representation = record.Representation;
                     ApplyBounds(representation, bounds);
                     ApplyCollisionPolicy(representation);
                     if (!Mapping.TryBindProjection(representation, new[] { source }))
@@ -134,6 +152,7 @@ namespace DimensionTraveler.World
             foreach (var source in removed) RemoveProjection(source);
             lastReport = "Generated: " + generated.Count + ". "
                 + (diagnostics.Count == 0 ? "All registered sources accepted." : string.Join("\n", diagnostics));
+            contactFilter?.Refresh();
             return diagnostics.Count == 0;
         }
 
@@ -143,22 +162,26 @@ namespace DimensionTraveler.World
         {
             removed.Clear();
             foreach (var entry in generated)
-                if (entry.Key == null || entry.Value == null || Mapping == null
-                    || !Mapping.TryGetProjectionSources(entry.Value, out var data) || data.Count != 1
+                if (entry.Key == null || entry.Value == null || !entry.Value.isActiveAndEnabled
+                    || entry.Value.Representation == null || !entry.Value.Representation.enabled
+                    || entry.Value.Representation.isTrigger || Mapping == null
+                    || !Mapping.TryGetProjectionSources(entry.Value.Representation, out var data) || data.Count != 1
                     || !data[0].IsAvailable
                     || BoxProjectionGeometry.ValidateSource(entry.Key) != ProjectionGeometryStatus.Valid)
                     removed.Add(entry.Key);
             foreach (var source in removed) RemoveProjection(source);
+            contactFilter?.Refresh();
         }
 
         public bool TryGetProjection(Collider source, out BoxCollider representation)
         {
             representation = null;
             if (source == null || !generated.TryGetValue(source, out var found) || found == null
-                || Mapping == null || !Mapping.TryGetProjectionSources(found, out var data)
+                || found.Representation == null || Mapping == null
+                || !Mapping.TryGetProjectionSources(found.Representation, out var data)
                 || data.Count != 1 || !data[0].IsAvailable)
                 return false;
-            representation = found;
+            representation = found.Representation;
             return true;
         }
 
@@ -168,32 +191,39 @@ namespace DimensionTraveler.World
                 return false;
             PruneInvalidSources();
             collisionsEnabled = enabled;
-            foreach (var collider in generated.Values)
-                if (collider != null) ApplyCollisionPolicy(collider);
+            foreach (var record in generated.Values)
+                if (record != null && record.Representation != null) ApplyCollisionPolicy(record.Representation);
+            contactFilter?.Refresh();
             return true;
         }
 
         public bool RemoveProjection(Collider source)
         {
-            if (ReferenceEquals(source, null) || !generated.TryGetValue(source, out var representation))
+            if (ReferenceEquals(source, null) || !generated.TryGetValue(source, out var record))
                 return false;
             generated.Remove(source);
-            Mapping?.UnbindProjection(representation);
-            if (representation != null) DestroyOwnedObject(representation.gameObject);
+            if (!ReferenceEquals(record, null))
+            {
+                Mapping?.UnbindProjection(record.Representation);
+                if (record.OwnedObject != null) DestroyOwnedObject(record.OwnedObject);
+            }
+            contactFilter?.Refresh();
             return true;
         }
 
         public void ClearProjections()
         {
-            foreach (var representation in generated.Values)
+            foreach (var record in generated.Values)
             {
-                Mapping?.UnbindProjection(representation);
-                if (representation != null) DestroyOwnedObject(representation.gameObject);
+                if (ReferenceEquals(record, null)) continue;
+                Mapping?.UnbindProjection(record.Representation);
+                if (record.OwnedObject != null) DestroyOwnedObject(record.OwnedObject);
             }
             generated.Clear();
             if (generatedRoot != null) DestroyOwnedObject(generatedRoot.gameObject);
             generatedRoot = null;
             collisionsEnabled = false;
+            contactFilter?.Refresh();
         }
 
         private void EnsureRoot()
@@ -223,7 +253,8 @@ namespace DimensionTraveler.World
             if (collider.gameObject.layer != layer) collider.gameObject.layer = layer;
             if (collider.includeLayers.value != 0) collider.includeLayers = 0;
             if (collider.excludeLayers.value != exclude) collider.excludeLayers = exclude;
-            if (collider.layerOverridePriority != int.MaxValue) collider.layerOverridePriority = int.MaxValue;
+            if (collider.layerOverridePriority != CollisionOverridePriority)
+                collider.layerOverridePriority = CollisionOverridePriority;
         }
 
         private static void DestroyOwnedObject(GameObject go)
@@ -252,14 +283,14 @@ namespace DimensionTraveler.World
             var plane = new Bounds(Vector3.zero, new Vector3(0f, 2f, 2f));
             foreach (var pair in generated)
             {
-                if (pair.Value == null) continue;
-                var bounds = pair.Value.bounds;
+                if (pair.Value == null || pair.Value.Representation == null) continue;
+                var bounds = pair.Value.Representation.bounds;
                 plane.Encapsulate(bounds.min);
                 plane.Encapsulate(bounds.max);
                 Gizmos.DrawWireCube(bounds.center, bounds.size);
                 if (pair.Key != null) Gizmos.DrawLine(pair.Key.bounds.center, bounds.center);
 #if UNITY_EDITOR
-                if (Mapping != null && Mapping.TryGetProjectionSources(pair.Value, out var data) && data.Count > 0)
+                if (Mapping != null && Mapping.TryGetProjectionSources(pair.Value.Representation, out var data) && data.Count > 0)
                     UnityEditor.Handles.Label(bounds.center + Vector3.up * bounds.extents.y,
                         data[0].SourceId + "  depth X=" + data[0].SourceDepth.ToString("F2"));
 #endif
