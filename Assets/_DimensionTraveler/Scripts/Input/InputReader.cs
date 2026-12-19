@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -7,13 +8,18 @@ namespace DimensionTraveler.Input
     public sealed class InputReader : MonoBehaviour
     {
         [SerializeField] private InputActionAsset inputActions;
+        [Tooltip("Development request only. Rebind here for playtests; no physical dimension switch is performed.")]
+        [SerializeField] private InputAction dimensionToggle = new InputAction("DimensionToggle", InputActionType.Button, "<Keyboard>/e");
 
         private InputAction moveAction;
         private InputAction jumpAction;
+        private InputAction dimensionToggleAction;
+        private bool dimensionToggleHeld;
         private readonly JumpInputState jumpInput = new JumpInputState();
 
         public Vector2 MoveInput { get; private set; }
         public bool JumpHeld => jumpInput.IsHeld;
+        public event Action DimensionToggleRequested;
 
         public JumpInput ConsumeJumpInput()
         {
@@ -34,12 +40,16 @@ namespace DimensionTraveler.Input
             jumpAction = inputActions.FindAction("Player/Jump", true).Clone();
             jumpAction.performed += OnJumpPressed;
             jumpAction.canceled += OnJumpReleased;
+            dimensionToggleAction = dimensionToggle.Clone();
+            dimensionToggleAction.performed += OnDimensionTogglePressed;
+            dimensionToggleAction.canceled += OnDimensionToggleReleased;
         }
 
         private void OnEnable()
         {
             moveAction?.Enable();
             jumpAction?.Enable();
+            dimensionToggleAction?.Enable();
         }
 
         private void Update()
@@ -51,12 +61,20 @@ namespace DimensionTraveler.Input
         {
             moveAction?.Disable();
             jumpAction?.Disable();
+            dimensionToggleAction?.Disable();
+            dimensionToggleHeld = false;
             MoveInput = Vector2.zero;
             jumpInput.Reset();
         }
 
         private void OnDestroy()
         {
+            if (dimensionToggleAction != null)
+            {
+                dimensionToggleAction.performed -= OnDimensionTogglePressed;
+                dimensionToggleAction.canceled -= OnDimensionToggleReleased;
+                dimensionToggleAction.Dispose();
+            }
             moveAction?.Dispose();
             if (jumpAction != null)
             {
@@ -70,6 +88,15 @@ namespace DimensionTraveler.Input
         {
             jumpInput.SetHeld(true, Time.timeAsDouble);
         }
+
+        private void OnDimensionTogglePressed(InputAction.CallbackContext context)
+        {
+            if (dimensionToggleHeld) return;
+            dimensionToggleHeld = true;
+            DimensionToggleRequested?.Invoke();
+        }
+
+        private void OnDimensionToggleReleased(InputAction.CallbackContext context) => dimensionToggleHeld = false;
 
         private void OnJumpReleased(InputAction.CallbackContext context)
         {
