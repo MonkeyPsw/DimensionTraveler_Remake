@@ -14,7 +14,39 @@ namespace DimensionTraveler.Grounding
         [Tooltip("Stable logical ID, compared ordinally. Assign unique IDs to different terrain objects.")]
         [SerializeField] private string surfaceId;
 
+        [Tooltip("Opt in after authoring the support depth reference point. Missing depth never falls back to Collider bounds.")]
+        [SerializeField] private bool hasProjectionDepth;
+        [Tooltip("Local point on the intended support depth. Its transformed world X is the source depth, even on rotated terrain.")]
+        [SerializeField] private Vector3 projectionDepthLocalPoint;
+
         public string SurfaceId => string.IsNullOrWhiteSpace(surfaceId) ? string.Empty : surfaceId.Trim();
+
+        public GameObject SourceObject => gameObject;
+
+        // Only Colliders on this object belong to this identity, matching Task 008 grounding.
+        // Read live components so additions/removals cannot leave a stale cached list.
+        public Collider[] GetSourceColliders() => GetComponents<Collider>();
+
+        public bool OwnsCollider(Collider collider) => collider != null && collider.gameObject == gameObject;
+
+        public bool TryGetSourceDepth(out float depth)
+        {
+            depth = 0f;
+            if (!hasProjectionDepth)
+                return false;
+            var worldPoint = transform.TransformPoint(projectionDepthLocalPoint);
+            if (!IsFinite(worldPoint.x) || !IsFinite(worldPoint.y) || !IsFinite(worldPoint.z))
+                return false;
+            depth = worldPoint.x;
+            return true;
+        }
+
+        // Structural validity is independent of enabled/active physical terrain and ID uniqueness.
+        // ProjectionMapping checks uniqueness within its explicitly supplied world scope.
+        public bool IsProjectionSourceValid => SurfaceId.Length > 0
+            && TryGetSourceDepth(out _) && GetSourceColliders().Length > 0;
+
+        private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
         internal static string GetColliderKey(Collider collider)
         {
