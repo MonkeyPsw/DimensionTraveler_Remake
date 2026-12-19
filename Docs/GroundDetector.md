@@ -215,3 +215,11 @@ Link는 생성기의 최신 Mapping을 읽으므로 Refresh로 Mapping 인스턴
 동높이 투영 Box의 내부 모서리 충돌로 실제 상승과 접지 해제가 발생한 결함은 GroundDetector 조건을 바꾸지 않고 물리 접촉 법선 단계에서 개선했다. ProjectionContactFilter는 등록된 플레이어/생성기의 기하학적으로 확정된 내부 상단 모서리만 처리한다. 정상 벽/단차/외곽과 점프/낙하는 기존 판정을 따른다. 이 컴포넌트가 GroundState, 접촉 캐시 또는 발판 선택 결과를 직접 작성하지 않는다.
 
 현재 문서의 속도/법선 기준, IsCurrentSupport의 분리/수명 검사, 실제 접촉 후보, 13개 샘플과 15%포인트 히스테리시스는 그대로다. 보정된 실제 접촉은 UpdateContactBatch/UpdateContact의 공유 RecordContact로 들어오며 매핑과 원본 정보 조회도 같다. 물리적인 들뜸을 없앤 뒤 추가로 발견한 콜백 중간 false 알림은 실제 접촉 묶음의 선갱신으로 해결했다. 과거 State를 강제로 유지하거나 이벤트를 숨긴 것이 아니다. 상세 A/B 실험, 수명/스레드 규칙과 검증 결과는 [WorldProjection.md](WorldProjection.md)의 Task 012-B 절을 참고한다.
+
+## Task 013 통합 검증
+
+2026-12-18에 기존 466개와 신규 통합 PlayMode 11개를 포함한 전체 **477/477**을 실제 재실행했다. 이번 작업에서는 GroundDetector/SupportSurface/선택기나 기존 테스트를 수정하지 않았다. 신규 테스트는 6개 발판의 왕복/경계 점프, 동일 Identity의 다중 Collider, 3중 완전 중첩의 실제 후보와 제거 후 재선택, 원본/투영 개발 설정 반복, 시간 간격별 재생성 및 10/50/100개 반복 수명을 확장 검증한다.
+
+독립 충돌 관찰자와 실제 접촉 후보를 대조했으며, 평면 경계에서는 접지와 유효 원본 매핑이 유지되고 실제 구멍/점프 직후/Clear에서는 접지와 현재 발판이 함께 해제됐다. 3중 중첩은 두 등록 순서 모두 A→B→C 원본 제거에 따라 재선택한 뒤 마지막 제거에서 공중이 됐다. 샘플 13개/히스테리시스 0.15와 기존 선택 순위는 유지한다. 이는 현재 PhysX 환경의 관측이며 모든 중첩 형상의 접촉을 보장하지 않는다.
+
+실제 Prototype_Projection2D의 Domain Reload/Scene Reload 네 조합, 총 8회 Play에서는 자동 입력 왕복 중 None/잘못된 접지 해제 이벤트가 0이었다. 종료 후 GroundDetector의 프로젝트 ContactEvent 구독과 생성기의 두 접촉 보정 구독은 각각 0으로 복귀했다. 사람의 직접 조작/다른 플랫폼 검증은 수행하지 않았다. 구체적인 호출 경계, 측정 조건, 결과 파일과 향후 Dimension Controller 정책은 [WorldProjection.md의 Task 013 절](WorldProjection.md#task-013--최종-통합-검증)에 모았다.

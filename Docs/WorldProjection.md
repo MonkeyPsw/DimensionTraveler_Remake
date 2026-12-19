@@ -1,6 +1,6 @@
 # World Projection — 원본 지형과 투영 데이터
 
-현재 개발 단계는 5-4 World Projection이다. Task 010의 식별/데이터, Task 011의 별도 BoxCollider 생성에 Task 012의 GroundDetector 투영 접촉과 개발용 플레이 환경을 연결했고, Task 012-B에서 내부 경계 접촉 보정을 추가했다. 다음은 Task 013의 추가 검증이다. 기존 설계와 실행 이력은 유지한다.
+현재 개발 단계는 5-4 World Projection이다. Task 010의 식별/데이터, Task 011의 별도 BoxCollider 생성에 Task 012의 GroundDetector 투영 접촉과 개발용 플레이 환경을 연결했고, Task 012-B에서 내부 경계 접촉 보정을 추가했다. Task 013에서는 현재 지원 범위의 통합 검증을 완료했다. 다음은 5-5 Dimension Controller이며, 연동 전 결정할 정책은 마지막 절에 정리한다. 기존 설계와 실행 이력은 유지한다.
 
 기준은 Unity 6000.7.0f1의 현재 C# 코드와 씬 설정이다. Task 010~011 검증 절의 수치/Console은 당시 기록이며, Task 012에서 실제 실행한 결과는 뒤의 별도 절에 기록한다.
 
@@ -673,3 +673,112 @@ Runtime 추가: `ProjectionContactFilter.cs`와 .meta. Runtime 수정: `WorldPro
 4. 개선 전 비교는 별도 실행 전 Correct Internal Contacts를 false로 한다. 접촉 수집 순서 보완은 유지되지만 실제 내부 모서리의 물리 들뜸은 다시 발생하는 대조 조건이다.
 
 Task 013은 현재 정적 Box 범위에서 진행할 수 있다. 대규모 성능, 다양한 Fixed Timestep/contactOffset, 빌드/플랫폼과 사람의 직접 조작, 회전/동적/비정형 지형, 다른 생성기 사이의 경계 및 향후 전환/깊이 배치 순서는 추가 검증 대상으로 남긴다. ContactEvent는 활성 Detector마다 해당 body를 찾기 위해 헤더를 검사하므로 여러 플레이어의 대규모 비용도 측정해야 한다. 전체 Physics Coordinator나 실제 Dimension Controller는 구현하지 않았다.
+
+## Task 013 — 최종 통합 검증
+
+### 결과와 변경 범위
+
+2026-12-18, Unity 6000.7.0f1에서 기존 **466/466**을 먼저 재실행한 뒤 신규 PlayMode **11/11**, 최종 전체 **477/477**을 확인했다. 최종 실행 ID는 `b04750233aa84313b9efb63d58bf1d0d`이며 실패/건너뜀/불확정은 모두 0개다. EditMode 256개와 PlayMode 221개이며, 기존 466개의 이름/성공 상태를 대조해 누락과 회귀 실패가 없었다. 기존 12개 개선 전 결함 대조군도 그대로 통과했다. 근거는 [시작 결과](../Logs/Task013/BaselineResults.json), [최종 결과](../Logs/Task013/FullFinalResults.json), [회귀 대조](../Logs/Task013/RegressionComparison.json)다.
+
+이번 범위에서 새 Runtime 결함은 재현되지 않아 **Runtime 수정 없이** 통합 검증만 추가했다. 신규 파일은 [WorldProjectionIntegrationTests.cs](../Assets/_DimensionTraveler/Tests/PlayMode/WorldProjectionIntegrationTests.cs)와 `.meta`이며 문서는 이 파일과 GroundDetector.md를 갱신했다. 기존 테스트, PlayerMotor 수치, 접지 조건, 13개 샘플과 15%포인트 히스테리시스, 원본 지형, 씬/프리팹, 패키지/어셈블리 및 프로젝트 설정은 변경하지 않았다. 상세 로그는 Git에서 제외된 `Logs/Task013/`에 보관한다.
+
+### 최종 구성과 다음 시스템의 호출 경계
+
+```text
+명시적 SupportSurfaceIdentity 목록
+  → WorldProjectionGenerator.RefreshProjections
+  → ProjectionMapping + 원본 Collider별 BoxCollider/ProjectionColliderLink
+  → 개발용 플레이어 필터 + 생성기/플레이어 접촉 보정 등록
+  → 실제 물리 접촉(확정된 내부 경계 법선만 보정)
+  → GroundDetector의 실제 접촉 묶음 수집
+  → 실제 접촉 후보의 13개 샘플과 기존 선택 규칙
+  → GroundState.SupportSurface
+      ├ 실제 접촉 투영 Collider
+      └ 현재 매핑의 원본 Collider/ID/기준 깊이
+```
+
+ProjectionContactFilter의 스냅샷은 메인 스레드에서 현재 형상/소유권으로 준비한다. 물리 스레드에서 실행될 수 있는 ContactModifyEvent/CCD 경로는 숫자 스냅샷과 전달된 접촉 버퍼를 사용하며, Unity 객체 생성/파괴 또는 Transform 조회/수정을 하지 않는다. 확정된 동높이 내부 Z 경계의 법선만 바꾸고 물리 속도나 GroundState를 대입하지 않는다. GroundDetector의 ContactEvent 경로는 실제 접촉 묶음을 수집하는 별도 책임이다.
+
+| 현재 API/설정 | 호출자에게 필요한 규약 |
+| --- | --- |
+| `SetSources`, `TrySetThickness`, `RefreshProjections` | 명시적 대상/두께를 정하고 Refresh로 반영. 원본 형상 변경을 매 프레임 자동 추적하지 않음 |
+| `PruneInvalidSources` | 수동 물리에서는 `Prune → Motor.Simulate → PhysicsScene.Simulate` 순서 준수. 즉시 물리 쿼리가 필요하면 호출자가 Transform 동기화 경계 관리 |
+| `Mapping.TryGetProjectionSources`, `TryGetSourceData`, `TryGetSourceDepth` | 생성기의 **현재 Mapping**을 조회. Refresh/Clear 이전 Mapping이나 SupportSurface를 확정 상태로 저장하지 않음 |
+| `ProjectionColliderLink.TryGetContactSource` | 현재 소유 생성기/충돌 활성/단일 원본의 가용성을 확인한 접촉 정보 조회 |
+| `GroundDetector.ConfigureGeometry` | 접촉/이전 발판/Probe 초기화 후 새 실제 접촉을 기다림. 위치/속도 또는 물리 충돌 필터를 변경하는 API는 아님 |
+| `SupportSurface.Collider`, `SourceCollider`, `SourceIdentity`, `TryGetSourceDepth` | 실제 접촉 표현과 원본 메타데이터를 구분. 공중에서는 현재 State의 발판 없음 |
+| `WorldProjectionGenerator.RegisterProjectionPlayer` | 현재 internal 등록 훅. 반환 토큰을 대칭적으로 해제. 기존 ProjectionPlayground가 개발용 설정/복원을 소유 |
+| `PlayerMotor.MovementMode`, `MovementCamera` | 2D는 현재 X 고정 및 월드 Z 이동, 3D는 카메라 기준 X/Z 이동. X=0 정렬이나 원본 깊이 복원은 별도 정책 필요 |
+
+생성/Refresh는 유효 원본의 기존 표현을 재사용한다. Clear/Remove/Prune은 매핑을 먼저 무효화하며 Play의 실제 객체 파괴는 프레임 끝까지 지연될 수 있다. 그 사이 과거 표현을 접지로 유지하지 않는다. 재생성한 새 Collider는 새 실제 접촉으로만 지지가 된다. 비활성 원본을 다시 활성화해도 자동 생성되지 않으므로 Refresh가 필요하다.
+
+### 실제 검증한 시나리오
+
+| 신규 통합 테스트 | 사례 수 | 확인한 내용 |
+| --- | ---: | --- |
+| `SixSurfaceRouteReversalsStopsAndRealGapKeepPhysicalAndLogicalState` | 2 | 다른 깊이의 연결 발판 6개, 두 번 왕복, 끝 정지와 경계 방향 전환, Discrete/ContinuousDynamic, 별도 7번째 발판 앞 3m 실제 구멍에서 낙하 |
+| `SixSurfaceBoundaryJumpsLandOnNextOriginalWithoutHistoricalSupport` | 1 | 다섯 경계에서 즉시 해제 점프, 발사 직후 공중/발판 해제, 다음 원본 발판 착지와 ID/깊이 복구 |
+| `MultipleBoxesOnOneIdentityKeepExplicitOffsetDepthAfterRegeneration` | 1 | 같은 Identity의 두 Box를 각각 접촉/매핑, 명시 기준점 깊이, Clear/재생성 후 과거 참조 무효화 |
+| `ThreeCoincidentSourcesUseActualCandidatesAndReevaluateEveryRemovedWinner` | 2 | 3중 완전 중첩과 정방향/역방향 등록, 독립 접촉 관찰자와 실제 후보 대조, 선택 원본 순차 제거 후 재선택/최종 공중 |
+| `RepeatedOriginalAndProjectedSetupsInvalidateContactsWithoutChangingVelocityOrGlobalMatrix` | 1 | 개발용 원본/투영 설정 3회 왕복, 설정 호출의 속도 보존, 이전 접촉 해제, 실제 접촉 표현 분리와 전역 행렬 비변경 |
+| `RepeatedThicknessRefreshAndRecreationKeepActiveRegistrationAndBoundaryState` | 3 | 수동 물리 간격 0.01/0.02/약 0.0333333초, 각각 12회 두께 변경/갱신, 주기적 Clear/재생성, 실제 경계 왕복 |
+| `ScaleGenerationRefreshCleanupAndSubscriptionsRemainBounded` | 1 | 10/50/100개별 10회 생성/제거와 매회 5회 Refresh, 실제 경계 이동, 바인딩/객체/구독 정리 및 메모리 관측 |
+
+단순 State 내부 비교만으로 접촉을 입증하지 않는다. 독립 충돌 관찰자의 실제 접촉 Collider와 후보를 대조하고 실제 낙하와 원본/표현 수명도 검사했다. 테스트 임시 지형은 LocalPhysicsMode.Physics3D 씬에만 생성하고 TearDown에서 씬을 해제한다. 이벤트 구독 수는 매 테스트의 시작 기준으로 복귀해야 한다. 수동 시간 간격 변경은 테스트 호출 인수이며 프로젝트 Fixed Timestep을 변경하지 않았다.
+
+원본/ID 누락 및 중복, 지원하지 않는 형상, 비활성화/파괴, 생성기 비활성화/파괴, 실제 벽/0.25m 단차/외곽, 다른 생성기/미등록 body 제외, CCD sweep, 기존 코요테/점프 버퍼/가변 점프는 기존 테스트의 재실행으로 함께 확인했다. 이 항목을 신규 테스트로 중복 계산하지 않는다.
+
+### 매핑, 접지와 경계 관측
+
+- 원본 X=-7.5에 로컬 깊이 기준점 X=+1.25를 둔 동일 Identity의 두 Box는 모두 **깊이 -6.25**로 조회됐다. 실제 접촉 투영 평면은 X=0이고 각 Box의 원본 Collider 참조는 달랐다. Clear 후 이전 SupportSurface/바인딩은 즉시 무효였고 재생성 후 새 Collider로 정상 접지했다.
+- 6개 연결 발판의 왕복에서는 각 원본 ID를 모두 거쳤고 지지 상실 이벤트는 0회였다. 정상 평면의 중심 Y=1, vy=0을 각각 0.0001m/0.0001m/s 오차로 검사했다. 실제 구멍에서는 Y<0.5까지 낙하하고 IsGrounded=false/발판 없음이었다.
+- 다섯 경계 점프의 발사 vy는 4.20214224m/s, 관측 상승량은 0.858456254m였다. 즉시 해제의 최소 점프 목표 0.9m와 유한 물리 간격의 적분 차이를 포함한 기존 동작이며, 최대 높이 점프나 경계 들뜸 값으로 해석하지 않는다. 착지 원본 깊이는 순서대로 6, -7, 8, -9, 10이었다. [점프 기록](../Logs/Task013/SixSurfaceJumps.csv)을 보관한다.
+- 3중 완전 중첩에서는 두 등록 순서 모두 독립 관찰자와 세 실제 후보가 일치했고 동률 A 선택 후 A 제거→B, B 제거→C, C 제거→공중이었다. 13개 샘플과 기존 히스테리시스를 사용했다. 다른 PhysX/플랫폼에서 모든 중첩 Collider가 항상 접촉한다는 보장은 하지 않는다. [정방향](../Logs/Task013/TripleOverlap_False.csv), [역방향](../Logs/Task013/TripleOverlap_True.csv)이 근거다.
+- 2D/3D 개발 설정 반복에서는 속도가 설정 호출 자체로 바뀌지 않았고 이전 접촉이 남지 않았다. 물리 실행 후 원본 모드에는 원본만, 투영 모드에는 투영 표현만 실제 접촉했다. 전역 32×32 충돌 행렬과 원본 Transform/Collider 작성값은 보존됐다. 이는 테스트 배치와 설정 전환 검증이며 실제 차원 전환 구현이 아니다.
+
+### 실제 Editor Play와 콜백 수명
+
+저장된 Prototype_Projection2D 씬에서 Domain Reload/Scene Reload의 네 조합을 각각 두 번, 총 **8회 Play 진입/종료**했다. 각 Play에서 실제 InputReader에 가상 게임패드를 매 입력 갱신 전 공급하고 자동 FixedUpdate/3D 물리로 A↔B↔C를 두 번 왕복했다. 총 16회 왕복/64회 경계 통과, 관측 2291개 물리 단계에서 모든 실행의 None=0, 중심 Y 최대=1, 지지 상실 이벤트=0이었다. 위치/속도 대입이나 수동 Physics.Simulate로 씬을 이동시키지 않았다. 이는 **Editor Play 자동 입력 검증이며 사람의 직접 조작 검증은 아니다.**
+
+| Enter Play 설정값 | Domain Reload | Scene Reload | Play 횟수 |
+| --- | --- | --- | ---: |
+| 0, 옵션 비활성 | 켬 | 켬 | 2 |
+| 1 | 끔 | 켬 | 2 |
+| 2 | 켬 | 끔 | 2 |
+| 3 | 끔 | 끔 | 2 |
+
+각 활성 Play의 생성 Link는 3개, 프로젝트의 ContactEvent/ContactModifyEvent/ContactModifyEventCCD 구독은 각각 1개였다. 모든 종료에서 생성 Link와 세 구독은 각각 0, 중복/파괴된 대상 구독은 0이었다. 원본 지형 fingerprint도 8회 모두 같았다. [LifecycleSummary.json](../Logs/Task013/LifecycleSummary.json), `Lifecycle_mode*_playing/stopped.json`, `LiveFrames_mode*_playing.csv`에 상태/샘플/접촉/법선을 남겼다.
+
+초기 계측에서 FindObjectsByType가 DontSave 생성 객체를 제외해 Link를 0개로 잘못 셌다. 이를 **로드된 씬 루트의 자식 탐색**으로 고쳐 8회를 다시 검증했다. 이는 진단 도구의 집계 오류이며 Runtime 결함/수정이 아니다. 실패 계측 기록도 `LifecycleInitialCounterFailure.json`에 보존했다.
+
+시험 후 원래 Enter Play 옵션(enabled=true, DisableDomainReload), EditorSettings.asset의 바이트, autoTick=false와 runInBackground=false를 복원했다. 최종 Play stopped/sceneDirty=false, 생성 Link/세 프로젝트 구독/파괴된 대상은 모두 0이다. [최종 수명 상태](../Logs/Task013/Lifecycle_final.json), [Editor 상태](../Logs/Task013/EditorFinal.json)를 참고한다. 시작 이후 Console 오류/경고는 모두 0이고 compilationFailed=false였다. Console을 비우지 않았다. [최종 Console](../Logs/Task013/ConsoleFinal.json)을 보관한다.
+
+### 성능과 반복 안정성 측정
+
+측정 환경은 Windows 11(10.0.26200) 64bit, Ryzen 7 9800X3D(16스레드), RAM 31621MB, RTX 5070 Ti, Unity 6000.7.0f1/Unity Pipeline 1.1.0이다. Unity CLI 실제 실행 버전은 1.3.0이다. 기본 contactOffset 약 0.01m, solver iterations 6/velocity iterations 1이며, 성능 fixture는 수동 0.02초 물리 간격이다. [Environment.json](../Logs/Task013/Environment.json)에 원래 값을 기록했다.
+
+별도 PhysicsScene의 정적 Box와 플레이어/접촉 보정 등록을 포함해 각 규모에서 **10회 생성/정리, 회당 5회 같은 형상 Refresh**를 측정했다. 렌더링 객체/빌드 실행/여러 플레이어의 부하 시험은 아니다. 아래는 최종 전체 477개 실행에서 나온 값이며 단위는 ms, Refresh 열은 **5회 합계**다.
+
+| 원본/투영 수 | 생성 평균(최소~최대) | Refresh 5회 평균 | Clear 즉시 평균 | 다음 프레임 정리 확인까지 평균 |
+| --- | ---: | ---: | ---: | ---: |
+| 10 | 0.324(0.314~0.338) | 0.525 | 0.054 | 3.536 |
+| 50 | 1.672(1.657~1.710) | 4.477 | 0.164 | 3.855 |
+| 100 | 4.687(4.566~5.168) | 14.445 | 0.332 | 4.893 |
+
+생성 시간에는 Refresh 호출과 성공 검사, 매핑/필터/스냅샷 준비가 포함된다. 생성 후 Transform 동기화와 이동은 시간 구간 밖이다. Clear 즉시 구간과 달리 다음 프레임 열은 Destroy 지연 및 Editor/테스트 스케줄링 대기를 포함하므로 순수 파괴 CPU 비용이 아니다. 각 회의 생성 Collider/바인딩 수는 정확히 N/N, Clear 직후 바인딩은 0, 다음 프레임의 캡처한 Collider/자식 객체/루트 잔존은 0이었다. Refresh는 기존 표현 참조를 재사용했고 종료 시 구독은 시작 기준으로 돌아왔다. 각 규모의 경계 이동 307단계와 정지 구간에서 잘못된 접지 해제 이벤트는 0이었다.
+
+GC 수집 후 managed memory의 측정 시작→종료 차이는 순서대로 -32768/0/0바이트였다. 회별 Profiler.GetTotalAllocatedMemoryLong도 기록했으나 Editor 전체 할당량과 캐시/풀을 포함하며 이 시스템만의 native memory는 아니다. 이 유한 반복에서 객체/구독 잔존과 지속적인 managed 증가를 관측하지 않았다는 결론이며, 장시간/모든 플랫폼에서 누수가 없다는 보장은 아니다. [PerformanceFinalSummary.json](../Logs/Task013/PerformanceFinalSummary.json), [10개](../Logs/Task013/Scale_10.csv), [50개](../Logs/Task013/Scale_50.csv), [100개](../Logs/Task013/Scale_100.csv)를 보관한다. 수치는 Editor 측정이며 실제 빌드 성능으로 일반화하지 않는다. 형상 변경 시 이웃 준비 O(n²), 접촉 콜백의 배열 검색 및 Detector별 ContactEvent 헤더 순회 비용은 유지된다.
+
+### 알려진 제약과 5-5 착수 조건
+
+현재 정적/비회전 Box, 명시적 원본/생성기/플레이어, 같은 PhysicsScene의 범위에서 **5-4 구현 및 통합 검증 완료로 진행 가능**하다. 사람의 하드웨어 직접 조작, 실제 빌드/다른 플랫폼, 다양한 contactOffset/solver 설정, 모든 CCD 순서, 장시간/다중 플레이어 성능은 미검증이다. 수동 0.01/0.02/약 0.0333333초 검증을 모든 프로젝트 물리 설정의 보장으로 확대하지 않는다. 회전/동적/비정형 지형, 다른 생성기 사이의 연속 경계 보정은 지원하지 않는다.
+
+5-5 Dimension Controller를 작성하기 전에 다음 정책과 호출 순서를 정해야 한다.
+
+1. **전환 기준 원본:** 실제 현재 SupportSurface와 코요테 점프 기회/버퍼 요청을 분리한다. 공중 전환에서 원본 깊이를 무엇으로 선택할지는 미정이며 과거 발판 잔존으로 해결하지 않는다.
+2. **깊이 배치와 공간 확보:** X=0과 원본 기준점의 월드 X를 구분하고 목표 위치의 겹침/벽을 검사한다. 같은 물리 단계의 X 배치+FreezePositionX가 이전 깊이에 고정될 수 있다는 Task 012-B 관측을 고려해 pose 확정/제약 적용 순서를 검증한다. 현재 Motor는 진입 당시 X만 고정한다.
+3. **전환 중 상태:** 수평/수직 속도, 점프 유지/해제, 코요테 타이머와 점프 버퍼를 보존하거나 초기화할 정책을 명시한다. ConfigureGeometry의 접촉 초기화가 이 상태 전체를 관리하지는 않는다.
+4. **단일 설정 주체와 물리 경계:** 이동 모드, 접지 모드, 플레이어/표현 필터, 접촉 보정 등록/해제와 현재 Mapping을 한 주체가 물리 단계에 맞춰 조율해야 한다. ContactEvent 처리 중간 관측을 완료 상태로 사용하지 않는다. 개발용 ProjectionPlayground를 실제 전환 Coordinator로 간주하지 않는다.
+5. **월드 범위:** 전역 레이어 8을 공유하는 다른 생성기의 접촉은 논리 소유권 검사와 별개로 물리 마스크만으로 분리되지 않는다. 다중 생성기/정책 소유자 및 여러 플레이어를 지원하려면 범위와 수명 정책을 먼저 결정하고 검증한다.
+
+실제 Dimension Controller, 2D↔3D 전환, 플레이어 깊이 정렬, 카메라 차원 전환 연출과 전체 Physics Coordinator는 아직 구현하지 않았다. 이 작업에서 API를 새로 공개하거나 해당 기능을 미리 추가하지 않았다.
