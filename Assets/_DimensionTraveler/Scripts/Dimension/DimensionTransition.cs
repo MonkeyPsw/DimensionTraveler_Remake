@@ -10,7 +10,7 @@ namespace DimensionTraveler.Dimension
     {
         None, Accepted, NotGrounded, InvalidSupportSurface, SourceDepthUnavailable,
         AlreadyTransitioning, Cooldown, SameDimension, ExecutionFailed, Cancelled,
-        ExecutorUnavailable, ControllerDisabled, InvalidTarget, SupportChanged, Succeeded
+        ExecutorUnavailable, ControllerDisabled, InvalidTarget, SupportChanged, Succeeded, StaleTransition
     }
 
     public enum DimensionExecutionResult { Succeeded, Failed, Cancelled }

@@ -121,6 +121,23 @@ namespace DimensionTraveler.Dimension
                     ? DimensionRequestResult.Cancelled : DimensionRequestResult.ExecutionFailed);
                 return;
             }
+            var condition = ValidateActiveTransition(id);
+            if (condition != DimensionRequestResult.Accepted) { Abort(id, condition); return; }
+            CurrentDimension = transition.Target;
+            ActiveTransition = null;
+            LastRequestResult = LastTransitionResult = DimensionRequestResult.Succeeded;
+            cooldownUntil = readTime() + CooldownSeconds;
+            State = CooldownSeconds > 0f ? DimensionTransitionState.Cooldown : DimensionTransitionState.Ready;
+            ClearSupport();
+        }
+
+        // Read-only revalidation for an executor's substeps; also used by final completion.
+        public DimensionRequestResult ValidateActiveTransition(long id)
+        {
+            if (!enabled) return DimensionRequestResult.ControllerDisabled;
+            if (!ActiveTransition.HasValue || ActiveTransition.Value.Id != id)
+                return DimensionRequestResult.StaleTransition;
+            var transition = ActiveTransition.Value;
             SupportSurface support = default;
             float? depth = null;
             var condition = ExecutorAvailable ? ValidateGround(transition.Target, out support, out depth)
@@ -133,13 +150,7 @@ namespace DimensionTraveler.Dimension
                     || depth != transition.SourceDepth)
                     condition = DimensionRequestResult.SupportChanged;
             }
-            if (condition != DimensionRequestResult.Accepted) { Abort(id, condition); return; }
-            CurrentDimension = transition.Target;
-            ActiveTransition = null;
-            LastRequestResult = LastTransitionResult = DimensionRequestResult.Succeeded;
-            cooldownUntil = readTime() + CooldownSeconds;
-            State = CooldownSeconds > 0f ? DimensionTransitionState.Cooldown : DimensionTransitionState.Ready;
-            ClearSupport();
+            return condition;
         }
 
         private void Abort(long id, DimensionRequestResult reason)

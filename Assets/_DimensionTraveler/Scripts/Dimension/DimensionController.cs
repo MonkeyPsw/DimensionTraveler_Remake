@@ -71,5 +71,7 @@ namespace DimensionTraveler.Dimension
         public DimensionRequestResult RequestTransition(DimensionMode target) => session != null
             ? session.RequestTransition(target) : DimensionRequestResult.ControllerDisabled;
         public void CancelTransition() => session?.CancelTransition();
+        public DimensionRequestResult ValidateActiveTransition(long id) => session != null
+            ? session.ValidateActiveTransition(id) : DimensionRequestResult.ControllerDisabled;
     }
 }
