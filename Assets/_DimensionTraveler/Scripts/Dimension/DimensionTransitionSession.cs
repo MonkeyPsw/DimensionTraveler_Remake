@@ -19,6 +19,7 @@ namespace DimensionTraveler.Dimension
         private SupportSurfaceIdentity sourceIdentity;
         private Collider sourceCollider;
         private float cooldownSeconds = DefaultCooldown;
+        private DimensionRequestResult? pendingAbort;
 
         public DimensionMode CurrentDimension { get; private set; }
         public DimensionTransitionState State { get; private set; }
@@ -114,6 +115,7 @@ namespace DimensionTraveler.Dimension
         private void Complete(long id, DimensionExecutionResult result)
         {
             if (!ActiveTransition.HasValue || ActiveTransition.Value.Id != id) return;
+            if (pendingAbort.HasValue) return;
             var transition = ActiveTransition.Value;
             if (result != DimensionExecutionResult.Succeeded)
             {
@@ -121,8 +123,10 @@ namespace DimensionTraveler.Dimension
                     ? DimensionRequestResult.Cancelled : DimensionRequestResult.ExecutionFailed);
                 return;
             }
-            var condition = ValidateActiveTransition(id);
+            var transaction = executor as IDimensionTransitionTransaction;
+            var condition = transaction != null ? transaction.ValidateCompletion(transition) : ValidateActiveTransition(id);
             if (condition != DimensionRequestResult.Accepted) { Abort(id, condition); return; }
+            if (transaction != null && !transaction.TryCommit(id)) { Abort(id, DimensionRequestResult.ExecutionFailed); return; }
             CurrentDimension = transition.Target;
             ActiveTransition = null;
             LastRequestResult = LastTransitionResult = DimensionRequestResult.Succeeded;
@@ -156,10 +160,13 @@ namespace DimensionTraveler.Dimension
         private void Abort(long id, DimensionRequestResult reason)
         {
             if (!ActiveTransition.HasValue || ActiveTransition.Value.Id != id) return;
+            pendingAbort = pendingAbort ?? reason;
+            if (executor is IDimensionTransitionTransaction transaction && !transaction.TryRollback(id)) return;
             // Invalidate before invoking external code: cancellation can synchronously call back.
             ActiveTransition = null;
             State = DimensionTransitionState.Ready;
-            LastRequestResult = LastTransitionResult = reason;
+            LastRequestResult = LastTransitionResult = pendingAbort.Value;
+            pendingAbort = null;
             ClearSupport();
             try { executor?.CancelTransition(id); }
             catch (Exception) { /* The controller has already recovered; executor cleanup is its responsibility. */ }
@@ -177,6 +184,11 @@ namespace DimensionTraveler.Dimension
         }
         public void Tick()
         {
+            if (pendingAbort.HasValue && ActiveTransition.HasValue)
+            {
+                Abort(ActiveTransition.Value.Id, pendingAbort.Value);
+                return;
+            }
             if (ActiveTransition.HasValue && !ExecutorAvailable)
                 Abort(ActiveTransition.Value.Id, DimensionRequestResult.ExecutorUnavailable);
             if (State == DimensionTransitionState.Cooldown && readTime() >= cooldownUntil)

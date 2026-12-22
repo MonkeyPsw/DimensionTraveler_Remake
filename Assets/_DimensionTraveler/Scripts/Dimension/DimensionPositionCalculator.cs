@@ -60,19 +60,45 @@ namespace DimensionTraveler.Dimension
             targetSupport = transition.Target == DimensionMode.Dimension3D ? original : projection;
             if (!TryShapes(body, target - previous, out var shapes))
                 return Fail(DimensionPositionFailure.UnsupportedPlayerShape);
+            if (!SupportsTarget(shapes, targetSupport)) return Fail(DimensionPositionFailure.OutsideSupport);
+            var targets = new List<DimensionSupportTarget> { new DimensionSupportTarget(source, targetSupport) };
+            // An Identity can own several boxes. Only already mapped shapes that can support
+            // this landing pose join the plan; distant, wall and lower shapes do not qualify.
+            foreach (var sibling in source.Identity.GetSourceColliders())
+            {
+                if (sibling == original || !Available(sibling)
+                    || BoxProjectionGeometry.ValidateSource(sibling) != ProjectionGeometryStatus.Valid
+                    || !generator.Mapping.TryGetSourceData(sibling, out var siblingSource) || !siblingSource.IsAvailable
+                    || siblingSource.Identity != source.Identity || siblingSource.SourceId != source.SourceId
+                    || siblingSource.SourceDepth != source.SourceDepth
+                    || !generator.TryGetProjection(sibling, out var siblingProjection) || !Available(siblingProjection)
+                    || !siblingProjection.TryGetComponent<ProjectionColliderLink>(out var siblingLink)
+                    || siblingLink.Owner != generator || !siblingLink.TryGetSourceData(out var linkedSibling)
+                    || linkedSibling.SourceCollider != sibling || linkedSibling.Identity != source.Identity
+                    || !BoxProjectionGeometry.TryCalculate(sibling, generator.ProjectionThickness, out var siblingBounds, out _)
+                    || BoxProjectionGeometry.ValidateSource(siblingProjection) != ProjectionGeometryStatus.Valid
+                    || !Close(siblingProjection.bounds.center, siblingBounds.center)
+                    || !Close(siblingProjection.bounds.size, siblingBounds.size)) continue;
+                var siblingTarget = transition.Target == DimensionMode.Dimension3D ? sibling : siblingProjection;
+                if (SupportsTarget(shapes, siblingTarget)) targets.Add(new DimensionSupportTarget(siblingSource, siblingTarget));
+            }
+            var overlaps = FindOverlaps(body, shapes, targetSupport, out var pairs);
+            return new DimensionPositionPlan(transition, body, previous, target, source, targetSupport,
+                overlaps, DimensionPositionFailure.None, pairs, targets.ToArray());
+        }
+
+        private static bool SupportsTarget(List<Shape> shapes, Collider target)
+        {
             var supported = false;
             foreach (var shape in shapes)
             {
-                var tolerance = shape.Collider.contactOffset + targetSupport.contactOffset + 0.001f;
+                var tolerance = shape.Collider.contactOffset + target.contactOffset + 0.001f;
                 if (Physics.ComputePenetration(shape.Collider, shape.Position, Quaternion.identity,
-                    targetSupport, targetSupport.transform.position, targetSupport.transform.rotation,
-                    out _, out var penetration) && penetration > tolerance)
-                    return Fail(DimensionPositionFailure.OutsideSupport);
-                supported |= SupportsTop(shape, targetSupport.bounds, tolerance);
+                    target, target.transform.position, target.transform.rotation,
+                    out _, out var penetration) && penetration > tolerance) return false;
+                supported |= SupportsTop(shape, target.bounds, tolerance);
             }
-            if (!supported) return Fail(DimensionPositionFailure.OutsideSupport);
-            return new DimensionPositionPlan(transition, body, previous, target, source, targetSupport,
-                FindOverlaps(body, shapes, targetSupport), DimensionPositionFailure.None);
+            return supported;
         }
 
         private readonly struct Shape
@@ -144,8 +170,10 @@ namespace DimensionTraveler.Dimension
             return GroundContactRules.IsSupportNormal(normal) && Mathf.Abs(contactY - platform.max.y) <= tolerance;
         }
 
-        private static Collider[] FindOverlaps(Rigidbody body, List<Shape> shapes, Collider targetSupport)
+        private static Collider[] FindOverlaps(Rigidbody body, List<Shape> shapes, Collider targetSupport,
+            out DimensionOverlapPair[] pairs)
         {
+            var overlappingPairs = new List<DimensionOverlapPair>();
             var overlaps = new HashSet<Collider>();
             var physicsScene = body.gameObject.scene.GetPhysicsScene();
             var hits = new Collider[16];
@@ -163,18 +191,35 @@ namespace DimensionTraveler.Dimension
                 {
                     var other = hits[i];
                     if (other == null || other == targetSupport || other.attachedRigidbody == body) continue;
-                    var position = other.attachedRigidbody != null
-                        ? other.attachedRigidbody.position + other.transform.position - other.attachedRigidbody.transform.position
-                        : other.transform.position;
+                    PhysicsPose(other, out var position, out var rotation);
                     if (Physics.ComputePenetration(shape.Collider, shape.Position, Quaternion.identity,
-                        other, position, other.transform.rotation, out _, out var distance) && distance > 0f)
+                        other, position, rotation, out _, out var distance) && distance > 0f)
+                    {
                         overlaps.Add(other);
+                        overlappingPairs.Add(new DimensionOverlapPair(shape.Collider, other));
+                    }
                 }
             }
             var result = new List<Collider>(overlaps);
             result.Sort((a, b) => StringComparer.Ordinal.Compare(
                 SupportSurfaceIdentity.GetColliderKey(a), SupportSurfaceIdentity.GetColliderKey(b)));
+            pairs = overlappingPairs.ToArray();
             return result.ToArray();
+        }
+
+        internal static void PhysicsPose(Collider collider, out Vector3 position, out Quaternion rotation)
+        {
+            var body = collider.attachedRigidbody;
+            if (body == null) { position = collider.transform.position; rotation = collider.transform.rotation; return; }
+            var correction = body.rotation * Quaternion.Inverse(body.transform.rotation);
+            position = body.position + correction * (collider.transform.position - body.transform.position);
+            rotation = correction * collider.transform.rotation;
+        }
+        internal static bool PairOverlaps(Collider player, Collider terrain, Vector3 displacement)
+        {
+            PhysicsPose(player, out var a, out var ar);
+            PhysicsPose(terrain, out var b, out var br);
+            return Physics.ComputePenetration(player, a + displacement, ar, terrain, b, br, out _, out var depth) && depth > 0f;
         }
 
         internal static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);

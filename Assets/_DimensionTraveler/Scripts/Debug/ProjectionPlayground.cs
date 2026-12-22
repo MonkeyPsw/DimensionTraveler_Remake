@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using DimensionTraveler.Grounding;
 using UnityEngine;
 
@@ -15,19 +14,11 @@ namespace DimensionTraveler.World
         [SerializeField] private bool correctInternalContacts = true;
         public bool CorrectInternalContacts { get => correctInternalContacts; set => correctInternalContacts = value; }
         private System.IDisposable contactRegistration;
-        private readonly List<ColliderFilter> filters = new List<ColliderFilter>();
+        private ProjectionPlayerCollisionMode.Snapshot filters;
         private GroundGeometryMode previousMode;
         private WorldProjectionGenerator previousGenerator;
         private bool previousCollisions;
         private bool applied;
-
-        private struct ColliderFilter
-        {
-            public Collider Collider;
-            public int Include;
-            public int Exclude;
-            public int Priority;
-        }
 
         public void Configure(GroundDetector detector, WorldProjectionGenerator generator, bool projected)
         {
@@ -56,15 +47,8 @@ namespace DimensionTraveler.World
             previousMode = groundDetector.GeometryMode;
             previousGenerator = groundDetector.ProjectionGenerator;
             previousCollisions = projectionGenerator.CollisionsEnabled;
-            foreach (var collider in groundDetector.GetComponentsInChildren<Collider>(true))
-            {
-                if (collider.attachedRigidbody != body) continue;
-                filters.Add(new ColliderFilter { Collider = collider, Include = collider.includeLayers.value,
-                    Exclude = collider.excludeLayers.value, Priority = collider.layerOverridePriority });
-                collider.includeLayers = projectedTestMode ? 1 << layer : 0;
-                collider.excludeLayers = projectedTestMode ? ~(1 << layer) : 1 << layer;
-                collider.layerOverridePriority = WorldProjectionGenerator.CollisionOverridePriority;
-            }
+            filters = ProjectionPlayerCollisionMode.Capture(body);
+            ProjectionPlayerCollisionMode.Apply(body, projectedTestMode);
             applied = true;
             projectionGenerator.RefreshProjections();
             projectionGenerator.SetProjectionCollisionsEnabled(projectedTestMode);
@@ -81,14 +65,8 @@ namespace DimensionTraveler.World
             if (!applied) return;
             contactRegistration?.Dispose();
             contactRegistration = null;
-            foreach (var filter in filters)
-                if (filter.Collider != null)
-                {
-                    filter.Collider.includeLayers = filter.Include;
-                    filter.Collider.excludeLayers = filter.Exclude;
-                    filter.Collider.layerOverridePriority = filter.Priority;
-                }
-            filters.Clear();
+            filters?.Restore();
+            filters = null;
             if (projectionGenerator != null) projectionGenerator.SetProjectionCollisionsEnabled(previousCollisions);
             if (groundDetector != null) groundDetector.ConfigureGeometry(previousMode, previousGenerator);
             applied = false;

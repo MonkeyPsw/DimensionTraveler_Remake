@@ -34,6 +34,8 @@ namespace DimensionTraveler.Player
         private bool jumpInProgress;
 
         public bool IsGrounded => groundContact != null && groundContact.IsGrounded;
+        // A physical transition owns the intervening steps; input/jump buffering remains intact.
+        public bool IsTransitionSuspended { get; internal set; }
 
         public PlayerMovementMode MovementMode
         {
@@ -125,6 +127,7 @@ namespace DimensionTraveler.Player
 
         public void Simulate(Vector2 input, float deltaTime, double gameplayTime)
         {
+            if (IsTransitionSuspended) return;
             groundContact.PreparePhysicsStep();
             simulationTime = System.Math.Max(simulationTime, gameplayTime);
             ApplyDepthConstraint();

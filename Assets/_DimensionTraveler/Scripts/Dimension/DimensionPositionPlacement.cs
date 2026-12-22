@@ -91,7 +91,7 @@ namespace DimensionTraveler.Dimension
         {
             if (!snapshot.HasValue || id != lastAppliedId)
                 return new DimensionPositionApplyResult(id, false, false, DimensionPositionFailure.InvalidTransition);
-            if (body == null || !body.gameObject.activeInHierarchy || body.isKinematic)
+            if (body == null || body.isKinematic)
                 return new DimensionPositionApplyResult(id, false, false, DimensionPositionFailure.RestoreFailed);
             try
             {
@@ -108,6 +108,13 @@ namespace DimensionTraveler.Dimension
             {
                 return new DimensionPositionApplyResult(id, false, false, DimensionPositionFailure.RestoreFailed);
             }
+        }
+
+        internal bool CommitAtPhysicsStep(long id)
+        {
+            if (!snapshot.HasValue || id != lastAppliedId) return false;
+            snapshot = null;
+            return true;
         }
 
         private void Teleport(Vector3 position, BodySnapshot saved)

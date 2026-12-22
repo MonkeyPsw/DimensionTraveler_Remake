@@ -318,3 +318,253 @@ Task 014 저장 결과와 이름을 대조해 기존 520개 모두 통과, 누�
 최종 Unity Console은 **오류 0개, 경고 0개**, `compilationFailed=false`, 컴파일 진행 없음이다. Console을 수동으로 비우지 않았다. [Task015/ConsoleFinal.json](../Logs/Task015/ConsoleFinal.json)을 보존했다.
 
 최종 Editor는 PlayMode 정지, sceneDirty=false, autoTick=false, runInBackground=false로 시작 상태를 유지/복원했다. [Task015/EditorFinal.json](../Logs/Task015/EditorFinal.json)을 참고한다. 테스트 임시 씬은 남지 않았다. `git diff --check`를 통과했으며 변경한 기존 추적 파일은 Controller/Session/전환 결과 정의 및 이 문서뿐이다. 새 위치 처리/테스트 소스와 .meta 외의 파일을 추가하지 않았다. 로컬 Logs 증거는 기존 Git 제외 경로다. 브랜치 `feature/dimension-controller`와 시작 HEAD `0dfb9ea7b34ff25ed8dc75a7ea76112474df6850`를 유지했으며 Git 기록 변경은 수행하지 않았다.
+
+## Task 016 — 실제 물리 차원 전환 및 중첩 예외
+
+Task 014~015 이력은 위에 보존한다. 이제 실제 실행 주체가 위치 배치와 충돌 필터, 이동 모드 및 새 접촉 확인을 조율한다. **Succeeded는 이 단계의 물리 전환 성공이다. 카메라 연출과 최종 입력/속도 방향 변환까지 완료했다는 뜻은 아니다.**
+
+### 구성과 책임
+
+| 구성 요소 | 책임 |
+| --- | --- |
+| `DimensionController` / `DimensionTransitionSession` | 기존 차원/요청/진행 상태 소유. 성공 검증과 물리 롤백 완료 확인 |
+| [DimensionPhysicsTransition.cs](../Assets/_DimensionTraveler/Scripts/Dimension/DimensionPhysicsTransition.cs) | 실제 실행 주체. 기존 위치 계산/배치, Collider 모드, Motor 모드, 접지 재수집과 커밋 조율 |
+| [DimensionOverlapExceptions.cs](../Assets/_DimensionTraveler/Scripts/Dimension/DimensionOverlapExceptions.cs) | 이 플레이어의 개별 Collider 쌍에 대한 무시 소유권과 이탈/비활성화/정리 |
+| [ProjectionPlayerCollisionMode.cs](../Assets/_DimensionTraveler/Scripts/World/ProjectionPlayerCollisionMode.cs) | Task 012에서 추출한 플레이어 Collider 필터 계산/스냅샷/복원과 목표 차원의 접촉 대상 선택 |
+| 기존 Position Calculator / Placement | 기하 검증과 Rigidbody 배치/복구 재사용. 실제 커밋 때만 내부 위치 스냅샷 종료 |
+| 기존 GroundDetector | 실제 충돌 접촉만으로 접지 판단. 무시된 쌍의 과거 접촉 캐시 제외 |
+| 기존 PlayerMotor | 기존 수치와 계산 유지. 전환 대기 단계에서 물리 계산만 잠시 중단 |
+
+새로운 차원 상태 기계, 이벤트 버스 또는 범용 Physics Coordinator는 만들지 않았다. 위치 독립 검증용 PositionOnlyDimensionExecutor도 테스트 어셈블리에 유지한다.
+
+### 초기 구성 및 사용 범위
+
+Controller의 실행 주체를 Inspector에 지정하거나 같은 플레이어의 DimensionPhysicsTransition을 자동 선택한다. 실행 주체의 projectionGenerator는 Awake 전에 연결한다. 초기 2D 스폰은 X=0이어야 하며 생성기는 활성 상태이고 같은 PhysicsScene에 있어야 한다. 잘못된 초기 구성은 실행 가능 상태로 만들지 않고 LastFailure로 확인할 수 있다. 런타임에서 실행 구성 요소를 제거/교체하는 API는 제공하지 않는다.
+
+초기 CurrentDimension에 맞춰 플레이어별 충돌 필터, 기존 Motor 모드와 GroundGeometryMode를 설정한다. 같은 플레이어를 ProjectionPlayground와 실제 실행 주체가 동시에 설정하면 안 된다. 새 개발 씬에서는 기존 개발용 설정 컴포넌트를 제거했고 두 원래 씬은 수정하지 않았다.
+
+지원 지형은 기존과 같은 정적 비회전 BoxCollider다. 플레이어는 Task 015가 지원하는 Y 방향 Capsule, Box, Sphere와 이들의 복합 Collider를 사용한다. 동적 일반 지형/다른 캐릭터를 임시 지형 예외 대상으로 삼지 않는다. 회전/비정형 플레이어, 여러 생성기가 중첩되는 월드와 런타임 Rigidbody 교체는 현재 지원 계약 밖이다.
+
+### 플레이어별 충돌 모드
+
+| 모드 | 플레이어 includeLayers | excludeLayers | GroundDetector | Motor |
+| --- | --- | --- | --- | --- |
+| 3D | 0 | WorldProjection | Original | ThreeD |
+| 2D | WorldProjection | WorldProjection 외 모두 | Projected + 명시 생성기 | TwoD, X=0 고정 |
+
+같은 Rigidbody에 속한 자식 Collider도 포함하며 다른 Rigidbody에 속한 자식은 변경하지 않는다. 전역 Physics Layer 충돌 행렬과 원본 지형의 Transform/Collider 설정은 변경하지 않는다. ProjectionPlayground는 같은 필터 유틸리티의 기존 기본값을 재사용하므로 이전 개발용 설정 동작을 유지한다.
+
+실제 플레이어가 살아 있는 동안 생성기에 충돌 사용권을 보유한다. 한 플레이어가 3D가 되었다고 생성기의 표현 전체를 끄지 않는다. 3D 플레이어는 자신의 필터로 표현을 제외하고 다른 2D 플레이어는 계속 사용한다. 마지막 사용권 해제 시 처음의 생성기 충돌 상태를 복원한다. 사용권이 있는 동안 SetProjectionCollisionsEnabled(false)는 거부하며, 생성기 컴포넌트 재활성화 시 사용권이 남아 있으면 표현 충돌도 다시 켠다.
+
+ProjectionContactFilter의 내부 모서리 보정은 기존 등록 API로 연결한다. 2D일 때 플레이어를 등록하고 3D 성공 확정 후 자신의 등록만 해제한다. 이 보정 로직 자체는 변경하지 않았다. 실행 주체 비활성화는 진행 중 요청을 복구하고 새 요청을 막지만 마지막 확정 물리 모드/사용권은 살아 있는 컴포넌트의 수명 동안 유지한다. 플레이어 종료/파괴 시 등록과 사용권을 정리한다.
+
+### FixedUpdate 경계와 성공 확정
+
+자동 물리 순서는 GroundDetector(-100), 기존 Motor(기본 순서), 예외 수명 갱신(90), 실제 전환 실행(100), Unity 물리 및 접촉 콜백이다. Runtime 코드가 Physics.Simulate를 직접 실행하지 않는다. 수동 PhysicsScene 테스트는 AutomaticPhysicsSteps를 끄고 같은 순서를 명시적으로 호출한다.
+
+1. InputReader의 기존 E 누름 또는 RequestTransition으로 요청을 승인한다. BeginTransition은 요청/콜백을 보관하며 즉시 물리를 바꾸지 않는다.
+2. 다음 실행 경계에서 기존 ValidateActiveTransition과 Position Calculator를 호출한다. 공중/점프/무효 원본으로 바뀌었다면 위치를 쓰지 않고 실패한다.
+3. 원래 플레이어 Collider 필터, GroundGeometryMode/생성기, Motor 모드를 보관한다. Position Placement가 위치/선속도/각속도/constraints 스냅샷을 담당한다.
+4. 이번 요청의 실제 목표 중첩 쌍만 등록한다. 이후 위치 배치 → 생성 표현 준비 확인 → 플레이어 충돌 필터 → Motor 모드와 X 제약 → GroundDetector.ConfigureGeometry를 같은 호출 안에서 처리한다.
+5. 이 호출이 끝나기 전에 모든 대상 물리 설정이 일치한다. 아직 CurrentDimension은 원래 값이고 Transitioning이다. Motor의 Simulate만 잠시 중단하며 입력 수집/버퍼는 기존 경로로 유지한다.
+6. Unity가 새 차원에서 실제 물리를 실행하고 접촉을 전달한다. 이전 차원의 contacts/retainedSupport/Probe를 새 접지로 사용하지 않는다.
+7. 다음 실행 경계에서 목표 위치의 X, 모든 자체 Collider 필터, 이동 모드, 제약, 원본 데이터, 필요한 예외와 **계획된 목표 발판의 실제 접촉**을 확인한다. Task 016-B부터 대표 SupportSurface의 동일성을 요구하지 않고, 계획에 기록한 원본/목표 Collider 쌍 중 현재 유효한 실제 지지 접촉을 검증한다. 원본 ID/Identity/깊이와 정확한 Collider 매핑은 계속 검증한다. 다중 Collider의 허용 범위는 아래 Task 016-B 절에 정의한다.
+8. 검증 성공 후에만 위치 스냅샷을 커밋하고 Controller의 차원을 갱신한다. 성공 시점부터 기존 0.15초 쿨다운을 시작한다. Motor를 재개하고 이전 차원의 불필요한 예외는 다음 수명 갱신에서 정리한다.
+
+접촉 대기는 Inspector의 contactWaitSteps(기본 8) 물리 단계로 제한한다. 실제 접촉이 아직 없으면 접지를 true로 만들지 않는다. 제한까지 검증되지 않으면 실패/복구한다. 이전 차원의 접촉을 읽어서 바로 성공시키지 않는다.
+
+### 실행 계약과 원자성
+
+기존 IDimensionTransitionExecutor는 유지했다. 실제 실행 주체만 추가 계약 IDimensionTransitionTransaction을 구현한다.
+
+- ValidateCompletion: 같은 이전 접촉 유지 대신 위의 목표 물리/실제 접촉 조건을 검증한다.
+- TryCommit: 검증이 끝난 현재 요청의 위치 스냅샷을 종료한다.
+- TryRollback: 이번 요청의 위치와 물리 상태 복구 완료 여부를 반환한다.
+
+기존 테스트용 실행 주체에는 Task 014의 동일 접촉 완료 규칙을 그대로 적용한다. 실제 실행 주체에만 목표 차원의 접촉 검증을 사용한다. 오래된 ID/완료/취소는 현재 요청을 커밋하거나 복구할 수 없다.
+
+Session은 물리 롤백이 false이면 실패/취소 의도를 보관하고 Transitioning을 유지한다. 복구가 끝나기 전에 Ready나 실패 완료로 노출하지 않는다. 다음 Tick에서 재시도하며, 테스트에서는 body가 외부에서 kinematic으로 바뀐 상태에서는 대기하고 dynamic으로 돌아온 뒤에만 복구 완료하는 것을 확인했다.
+
+### 중첩 감지와 정상 지지 보호
+
+Task 015의 Bounds 후보 조회 및 실제 ComputePenetration 결과를 재사용하고, DimensionPositionPlan에 읽기 전용 OverlapPairs를 추가했다. 각 값은 실제로 겹친 Player Collider와 Terrain Collider다. Bounds만 겹친 Capsule 모서리는 등록하지 않는다.
+
+목표 차원에서 충돌할 정적 지형만 고른다. Trigger, 비활성 Collider, 자기 Rigidbody, 다른 캐릭터 및 목표 차원에서 충돌하지 않는 표현은 제외한다. 레이어 충돌 행렬을 읽되 변경하지 않으며, 자체/상대 include/exclude와 우선순위를 고려한다.
+
+선택한 정상 목표 지지 Collider는 예외 목록에서 제외한다. 같은 Identity의 다른 Collider까지 일괄 보호하지 않는다. 선택한 정상 발판과 깊게 관통하는 배치는 Task 015의 상단 지지 검증이 거부한다. 지지 B를 무시해서 C 중첩을 해결하거나, 좌표를 임의로 밀어내지 않는다.
+
+### 쌍별 소유권과 이탈 복원
+
+Physics.IgnoreCollision은 개별 Player Collider ↔ Terrain Collider에만 적용한다. Unity의 [IgnoreCollision API](https://docs.unity.com/en-us/engine/6000.7/script-reference/unityengine/physics/ignorecollision)를 사용하며 전체 지형이나 다른 플레이어의 Collider를 비활성화하지 않는다.
+
+- 같은 쌍은 한 번만 소유한다. 원래 IgnoreCollision=true였으면 다른 소유자의 상태로 보고 새 소유권을 만들거나 나중에 false로 덮어쓰지 않는다.
+- 새 쌍에는 최초 등록 요청 ID를 남긴다. 실패/취소 시 해당 ID로 새로 만든 쌍만 해제한다. 과거 성공 요청의 쌍은 남긴다.
+- 전환 중에는 과거 쌍의 소유권을 잠시 유지한다. 새 위치에서 일시적으로 분리되었다는 이유로 제거했다가 롤백 후 놓치는 것을 방지한다.
+- 성공 후 현재 차원에서 더 이상 충돌하지 않을 쌍은 정리한다. 여전히 필요한 쌍은 시간 제한 없이 유지한다.
+- 물리 경계마다 각 쌍의 native Collider pose에서 ComputePenetration을 다시 확인한다. 양의 침투가 남아 있으면 계속 무시하고, 실제 겹침이 없어지면 소유한 false 상태를 복원한다. 타이머나 Bounds만으로 복원하지 않는다.
+- 개별 Collider 비활성 중에는 기록을 유지하고 재활성화 후 겹침이 남으면 native 무시 상태를 재확인/재적용한다. 파괴된 참조는 제거한다.
+- 플레이어/예외 구성 요소 비활성화 시 native 무시는 해제한다. 재활성화용 메타데이터만 보관하며 여전히 겹친 자기 소유 쌍을 다시 등록한다. 파괴 시 메타데이터도 정리한다.
+
+동일 쌍에 다른 시스템이 소유 기간 중 직접 true/false를 다시 쓰는 것은 bool API만으로 구분할 수 없다. 외부 시스템은 이 플레이어의 소유 쌍과 생성 표현 필터를 직접 덮어쓰지 않아야 한다. 기존에 true였던 외부 상태는 보존하며, 외부 소유자의 Collider 재활성화 정책까지 대신 관리하지는 않는다.
+
+### Unity 6000.7 우선순위 계측
+
+기존 개발용/생성 표현의 layerOverridePriority=64 기록과 setter/getter의 허용 범위는 맞았다. 그러나 6000.7.0f1 Windows 실제 접촉에서는 **64가 0~63보다 낮은 순위로 동작**했다. 64를 정상 최상위로 간주하면 충돌하지 않는 일반 지형을 예외로 등록하거나, 상대 include 설정이 2D의 원본 제외를 뒤집을 수 있었다.
+
+별도 로컬 PhysicsScene에서 정상 충돌 대조군을 포함해 실제 이동/침투와 우선순위를 비교했다. [OverrideRangeInspection.json](../Logs/Task016/OverrideRangeInspection.json)에 playing=true인 각 조건과 결과를 보존했다. Collider는 64를 읽어도 실제 충돌은 그보다 낮은 값에 의해 결정될 수 있었고, 63은 정상 우선순위를 보였다.
+
+실제 전환 플레이어는 RuntimePriority=63을 사용한다. 기존 Prototype의 ProjectionPlayground 기본값과 생성 표현의 64는 유지해 Task 001~015 동작을 보존한다. 목표 충돌 판정도 이 엔진의 64 동작을 반영한다. 63과 충돌하는 같은 우선순위의 상반된 상대 override는 접촉하지 않는 것으로 처리한다. 설정값을 읽는 단위 검사뿐 아니라 native 물리 반응과 예외 개수까지 대조했다.
+
+이 경계값 처리는 현재 Unity/Windows에서 실측한 호환 규칙이다. 엔진 버전이나 플랫폼 변경 시 다시 검증해야 한다. 전역 Layer 충돌 행렬은 계측과 구현 모두 변경하지 않았다.
+
+### GroundDetector 및 속도 정책
+
+ConfigureGeometry는 개발용 설정뿐 아니라 실제 실행 주체의 접촉 초기화에도 사용한다. Mode 변경은 캐시를 비우고 body를 깨운다. GroundDetector의 법선 0.65, 상승 속도 0.1, 13개 샘플, 지지율 및 15%포인트 히스테리시스는 유지한다. 실제로 무시 중인 쌍의 과거 접촉만 새 접지 후보에서 제외한다.
+
+Motor의 최대 속도/가감속, 점프 높이, 코요테 0.10초와 버퍼 0.10초는 변경하지 않았다. 전환 동안 물리 계산을 잠시 중단하며 입력 수집은 계속한다. 성공 후 기존 TwoD/ThreeD 모드를 재개한다.
+
+위치 배치는 기존 선속도/각속도를 보존한다. 이번 최소 축 정책은 2D 진입 시 **X 속도만 0으로 하고 Y/Z와 각속도는 유지**하는 것이다. X 고정과 양립하지 않는 깊이 속도를 없애며 수평 속도를 증폭하지 않는다. 3D 복귀는 기존 월드 벡터와 카메라 기준 Motor를 사용한다. 수평 속력의 보존/재해석과 최종 카메라 기준 방향은 Task 017에서 확정한다.
+
+### 실패, 취소 및 복구 범위
+
+위치 계산 실패, 원본/표현 제거, 생성기 비활성화, 예외 등록 서비스 중단, 잘못된 충돌 필터, 접촉 검증 실패, 취소와 실행 주체 비활성화를 검증했다. 정상 복구는 position/rotation, linearVelocity, angularVelocity, constraints, 이전 Motor 모드, 플레이어 Collider 필터, GroundGeometryMode/생성기 및 이번 요청의 예외를 되돌린다. 잠시 새로 등록한 접촉 보정도 해제한다.
+
+기존 성공 요청의 예외나 다른 시스템의 ignore 상태를 무조건 해제하지 않는다. 복구 후 과거 접촉을 복제하지 않고 실제 물리를 통해 접지를 다시 받는다. 삭제된 외부 지형을 재생성하거나 이미 진행한 충돌 해결/시간을 역행하는 기능은 없다. 복구한 물리 설정이 일관되어도 접촉이 재수집되기 전에는 실제 접지=false일 수 있다.
+
+다른 시스템이 Rigidbody를 kinematic으로 바꿔 복구할 수 없으면 Transitioning과 Motor 중단을 유지하며 복구 가능해질 때까지 기다린다. 이 상태를 Ready로 가장하지 않는다. 초기 refs는 Awake 전에 구성하고, 활성 플레이어에서 실행 구성 요소를 런타임 제거/교체하는 사용은 지원하지 않는다.
+
+### 실제 개발 씬 확인 방법
+
+[Prototype_DimensionTransition.unity](../Assets/_DimensionTraveler/Scenes/Prototype_DimensionTransition.unity)는 기존 Prototype_Projection2D를 복사한 별도 씬이다. 원래 두 씬과 Build Settings는 유지했다. 기존 InputReader와 카메라/조명을 재사용하고 실제 실행 주체를 연결했다. 초기 스폰은 2D의 (0, 2.5, -3.5), 원본 A 깊이는 -5다. A의 3D 목표 위치에 일반 지형 C를 추가했다.
+
+1. 이 씬을 열고 Play한다. 착지 후 E로 원본 A 깊이 -5에 진입한다. 중첩 C만 무시하며 정상 A 발판은 유지한다.
+2. 기존 카메라 기준 WASD로 C를 완전히 벗어난 뒤 재접근하면 정상 벽 충돌을 확인할 수 있다.
+3. 쿨다운 후 E로 X=0의 2D로 복귀한다. Space로 점프 중 E는 거부된다.
+4. 2D에서 D로 B까지 이동한 뒤 E를 누르면 현재 B의 원본 깊이 +5로 진입한다. 쿨다운이 끝나도 E를 계속 누르는 것만으로 반복 전환하지 않는다.
+
+자동화는 저장 씬을 로드해 가상 Keyboard의 E/D/Space를 실제 InputReader에 전달하고, 자동 Update/FixedUpdate/Unity 물리로 위의 A 전환, 2D 복귀, 공중 거부, B 이동 및 +5 복귀를 확인한다. 별도 로컬 PhysicsScene 테스트는 C 이탈 후 충돌 복원과 재접근, 반복 전환 및 실패 경계를 검증한다. **자동화된 Editor PlayMode 검증이며 사람이 직접 하드웨어를 조작한 검증은 아니다.**
+
+### Task 016 검증과 남은 범위
+
+신규 테스트는 EditMode의 DimensionPhysicsRulesTests와 PlayMode의 DimensionPhysicsTransitionTests / DimensionPhysicsSceneTests다. 콜백 부분 순서를 가정하지 않고, 완료한 실제 시뮬레이션의 GroundState와 물리 상태를 검사한다. 공유 생성기의 두 플레이어와 Collider 재활성화도 포함한다. 최종 실행 결과는 아래에 기록한다.
+
+현재 카메라 전환/연출, 최종 입력과 수평 속도 방향 변환, 범용 Physics Coordinator는 없다. 실제 빌드/다른 플랫폼, 장시간/다중 생성기, 런타임 Rigidbody 교체, 모든 Domain/Scene Reload 조합은 검증하지 않았다. 삭제된 지형은 원상 복구할 수 없으며 외부 시스템의 동시 필터 쓰기는 소유권 계약 밖이다. 현재 버전/지원 형상 범위에서 물리 전환이 검증된 뒤 Task 017의 카메라 및 방향 정책을 연결한다.
+
+최종 관련 실행은 **40/40 통과**다. EditMode 13개, PlayMode 27개이며 실패/건너뜀/불확정 0개다. 실행 ID `3da95e1173c2449eb9fa8207b14bd428`, 상세 결과는 [Task016/FocusedResults.json](../Logs/Task016/FocusedResults.json)이다.
+
+최종 전체 실행은 **603/603 통과**, 실패/건너뜀/불확정 0개다. EditMode와 PlayMode를 `test run --mode all --async-tests true`로 함께 실행했다. 실행 ID `3a5a6b74c0734c0c8389f03da28e43c1`, 소요 시간 약 50.30초다. [Task016/FullFinalResults.json](../Logs/Task016/FullFinalResults.json)에 모든 결과를 보존했다.
+
+| 구분 | 기존 | 신규 | 최종 통과 |
+| --- | ---: | ---: | ---: |
+| 전체 | 563 | 40 | 603 |
+| 신규 EditMode | — | 13 | 13 |
+| 신규 PlayMode | — | 27 | 27 |
+
+Task 015 저장 결과와 이름을 대조해 기존 563개 모두 통과, 누락/회귀 실패 0개를 확인했다. [RegressionComparison.json](../Logs/Task016/RegressionComparison.json)이 근거다. 기존 테스트 소스/기대값은 변경하지 않았다. 개발 중 새 저장 씬의 공중 거부 검사 1건은 직전 성공의 쿨다운이 남아 있던 테스트 조건을 분리했다. 레이어 우선순위 대조 1건은 위의 실제 64 경계값 계측과 실제 전환 전용 63 적용으로 해결했다.
+
+최종 Unity Console은 **오류 0개, 경고 0개**, compilationFailed=false, 컴파일 진행 없음이다. [ConsoleFinal.json](../Logs/Task016/ConsoleFinal.json)을 보존했으며 Console을 수동으로 비우지 않았다. 씬 작성 스크립트의 초기 obsolete API 진단은 새 API로 정리했고 최종 compile-only 진단은 0개다. 이 스크립트는 Git 제외 Logs에만 있다.
+
+최종 Editor는 PlayMode 정지, sceneDirty=false, autoTick=false, runInBackground=false로 시작 상태를 복원했다. [EditorFinal.json](../Logs/Task016/EditorFinal.json)과 [FinalResources.json](../Logs/Task016/FinalResources.json)에 복원된 Prototype_Projection2D 씬, 로드된 실제 전환 실행 주체 0개, 소유 예외 0개, 생성 Link 0개를 기록했다. 테스트 임시 씬도 남지 않았다.
+
+`git diff --check`를 통과했다. 기존 두 Prototype 씬, InputReader, 입력 자산, 이동/점프 수치, 접지 수치 및 ProjectSettings는 유지했다. 변경 목록은 [FinalChangeAudit.json](../Logs/Task016/FinalChangeAudit.json)에 기록한다. 시작 브랜치 feature/dimension-controller와 HEAD `bd125294982b2036f47198e0087dfe34a2401530`를 유지했으며 Git 기록 변경은 수행하지 않았다. 로그 증거는 기존 Git 제외 로컬 경로다.
+
+현재 Unity/Windows 및 지원하는 정적 Box 범위에서 **Task 016 물리 전환 검증 완료, Task 017 진행 가능**이다. 다음 단계는 카메라 전환, 기존 카메라 기준 입력의 최종 연결과 수평 속도 방향 재해석을 확정하고, 이번 물리 트랜잭션의 성공/복구 계약을 유지하면서 연결하는 것이다.
+
+## Task 016-B — 경계 전환 완료 조건 수정
+
+위 Task 014~016의 결과는 각 작업 당시 기록이다. Task 016-A의 결함 재현과 원본 측정은 [Task016A_DimensionBoundaryDiagnosis.md](Task016A_DimensionBoundaryDiagnosis.md) 및 `Logs/Task016A/`에 그대로 보존했다. Task 016-B 결과와 trace는 별도 `Logs/Task016B/`에 저장한다.
+
+### 원인과 문서/구현 차이
+
+Task 016 문서는 목표 발판의 실제 접촉을 확인한다고 설명했지만, 당시 `ValidateCompletion` 구현은 **대표 `ground.SupportSurface`의 Collider, SourceCollider, SourceIdentity와 Id가 계획의 단일 목표와 동일**해야 통과했다. 목표 발판 자체의 유효 접촉과 대표 발판 선택을 구분하지 않은 더 엄격한 구현이었다.
+
+A/B 경계에서 원본 B의 투영 접촉을 유지해도 대표는 A, B/C 경계에서 원본 C의 투영 접촉을 유지해도 대표는 B가 된다. ConfigureGeometry 후 새 후보에 기존 선택 규칙을 적용한 정상 결과다. 기존 구현은 이를 SupportChanged로 8회 거부한 뒤 ExecutionFailed 및 롤백했다. **2D→3D 결함은 Task 016-A에서 미재현**이었으며 이번에도 기존 정상 경로의 회귀로 검증한다.
+
+### 현재 완료 조건
+
+1. 실행 중 요청 ID, From/Target, 현재 Controller 세션과 적용한 계획이 일치한다.
+2. 생성기와 계획 원본이 가용하고, 목표 플레이어 충돌 필터와 Motor 및 GroundGeometryMode가 맞는다.
+3. Rigidbody는 동적이고 충돌이 활성이다. 위치, 선속도와 각속도가 유한하며 X는 목표 평면/원본 깊이에 허용 오차 0.0001m 이내로 맞는다. 제약 전체가 적용 직후의 기대 제약과 일치한다. Y/Z는 실제 물리 이동을 허용하며 최초 좌표에 강제로 고정하지 않는다.
+4. 목표 모드의 새로운 실제 접지 `GroundDetector.State.IsGrounded`가 확인된다.
+5. 계획의 기본 원본 및 목표 Collider는 여전히 유효하고 원래 Identity, Id, 깊이 및 생성기 매핑에 대응한다.
+6. `TargetSupports`에 기록한 원본/목표 쌍 중 하나 이상이 현재도 유효한 매핑을 가지며, 목표 Collider에 `HasCurrentSupportContact`가 true이다.
+7. 기존 중첩 쌍의 필요한 native IgnoreCollision도 유지된다.
+
+대표 SupportSurface가 다른 Id를 가진다는 이유만으로 실패시키지 않는다. 대표 발판은 기존 Detector가 선택하고, 전환 완료는 계획된 목표의 실제 접촉을 확인한다. 두 정보는 진단 trace에 각각 남긴다.
+
+### 실제 접촉 조회와 다중 Collider 범위
+
+`GroundDetector.HasCurrentSupportContact(Collider)`는 기존 contacts와 `IsCurrentSupport`를 사용한다. 실제 갱신된 상향 접촉, 현재 법선과 속도, 접촉점 분리, 수명, 활성/Trigger/Layer/geometry/mapping 및 무시 쌍 조건을 재사용한다. SphereCast, 발자국 점수와 대표 선택은 조회의 근거가 아니다. 새 캐시, 상태 갱신, 선택 이력 변경이나 이벤트 발생은 없다. 100회 반복 조회 전후의 시계/이력/캐시 개수/선택/이벤트 불변과 Probe-only/벽/상승/비활성/무시 쌍의 false를 검증했다.
+
+한 Identity는 같은 GameObject의 여러 원본 Collider를 소유할 수 있다. 기존 생성기는 원본 Collider마다 단일 원본에 대응하는 투영 BoxCollider를 만든다. 모호한 다중 원본 표현을 새로 허용하지 않는다.
+
+`DimensionPositionPlan.TargetSupport`는 기존 기본 지지 대상을 유지한다. `TargetSupports`는 계획 계산 시 다음 조건으로 캡처한 읽기 전용 원본/목표 쌍 목록이다.
+
+- 기본 원본과 같은 Identity, Id와 명시적 깊이이다.
+- 같은 명시적 생성기에 등록된 현재 가용 원본과 정확한 투영 매핑이다.
+- 기존 정적/비회전 Box 지원 범위와 예상 투영 형상을 만족한다.
+- **동일한 계획 목표 위치에서** 기존 `SupportsTop` 및 침투 허용 기준으로 플레이어를 지지할 수 있다.
+
+계획 계산의 기존 형상 검사를 같은 함수로 재사용했다. 독립적인 접지 알고리즘을 추가하지 않았다. 먼 형상, 낮은 형상, 벽, 비활성 형상이나 전환 중 새로 생긴 Collider는 Identity가 같아도 목록에 자동 편입되지 않는다. 완료 시 목록 전체의 접촉을 요구하지 않으며 유효한 한 쌍이면 충분하다. 기본 원본/목표 쌍은 계속 유효해야 하므로 기본 원본이나 투영 Collider가 제거되면 다른 계획 후보가 접촉 중이어도 실패한다. 부가 후보 하나의 제거는 다른 유효 계획 접촉이 있는 경우까지 실패시키지는 않는다.
+
+완료 검증은 각 실제 접촉 Collider가 해당 기록의 원본 Collider로 역매핑되는지와 Identity, Id, 깊이까지 확인한다. Collider 한 인스턴스로만 제한하지 않으면서, 같은 Identity라는 이유만으로 무관한 접촉을 허용하지 않는다.
+
+이를 위해 완료 주체와 Detector 조회 외에 `DimensionPositionPlan`과 `DimensionPositionCalculator`를 최소 확장했다. 위치 정렬과 기존 기본 지지 검사, 중첩 예외 등록 규칙은 유지했다.
+
+### 실패 사유와 물리 타이밍
+
+`SupportChanged`는 삭제하지 않았다. 목표 모드에서 실제 접지는 하지만 **현재 유효하게 매핑된 계획 지지 대상에는 접촉하지 않는 경우** 또는 계획 대상의 매핑이 달라진 경우에 유지된다. 전환 적용 전 `ValidateActiveTransition`의 승인 원본 동일성 검사도 유지한다. 실제 접지가 없으면 NotGrounded, 목표 필터/모드/위치/제약이 틀리면 ExecutionFailed, 요청이 종료/취소되었으면 StaleTransition이다. 원본/생성기/기본 표현의 무효화는 기존 가용성 실패 및 복구 경로도 유지한다. 세션이 실패를 최종 통지할 때는 기존처럼 ExecutionFailed이고, `LastFailure`에 실제 검증 사유를 남긴다.
+
+요청 승인 → 다음 FixedUpdate에서 위치 배치와 필터 적용 → 기존 접촉 초기화 → Unity 물리 → 새 실제 접촉 수집 → 대표 선택과 독립적인 목표 접촉 확인 → 다음 실행 경계의 완료 검증 → 성공 커밋 순서다. 적용 직후 접촉 없는 상태는 NotGrounded이고 성공하지 않는다. 첫 완료 물리 단계에서 계획 접촉이 유효하면 Accepted, 다음 실행 경계에서 Succeeded로 확정한다. contactWaitSteps=8과 0.15초 쿨다운은 변경하지 않았다.
+
+목표 접촉 상실, 다른 발판에만 접지, 잘못된 매핑, 원본/표현/Identity 제거와 깊이 변경, 잘못된 물리 상태 및 취소는 실패/복구한다. 위치와 회전, 선속도와 각속도, 제약, 플레이어 필터, Motor와 Detector 모드 및 이번 요청의 예외를 기존 경로로 복구한다. 취소가 유효 접촉 생성 후에 도착해도 성공으로 바꾸지 않는다.
+
+### 재현 전후와 테스트 기대값
+
+| 조건 | Task 016-A | Task 016-B |
+| --- | --- | --- |
+| A/B, 원본 B, 3D→2D, 정지/계속 이동/반대 입력 | A 대표 선택, SupportChanged, 8회 후 롤백 | A 대표 선택과 B 실제 접촉을 유지하며 성공 |
+| B/C, 원본 C, 같은 3조건 | B 대표 선택, SupportChanged, 8회 후 롤백 | B 대표 선택과 C 실제 접촉을 유지하며 성공 |
+| 실제 E키 및 자동 물리, 위 두 경계 | 적용 후 롤백 | 성공 |
+| A/B/C 선택을 비교한 기존 2D→3D 경계 및 A/B 중앙 양방향 | 성공 | 성공 유지 |
+| 공중 요청 | 실행 전 NotGrounded 거부 | 같은 거부 유지 |
+| 목표 접촉 없이 다른 원본에만 접지 | 실패 유지 필요 | SupportChanged 후 복구 검증 |
+| 동일 Identity의 계획된 다른 Collider만 접촉 | 별도 정의 없음 | 유효 매핑과 실제 접촉이 있으면 성공 |
+| 동일 Identity의 먼/낮은 Collider만 접촉 | 별도 정의 없음 | 계획 범위 밖이므로 실패 |
+
+기존 진단 34개 시나리오는 유지했다. `StoredSceneBoundaryCharacterization` 28개는 동작에 맞게 `StoredSceneBoundaryTransitionsSucceedWithPlannedContacts`로 이름을 변경했다. 이 중 기존 결함 재현 6개 기대값만 RolledBackAfterApply에서 Succeeded로 바꿨다. 실제 E키 통합 테스트 1개 안의 두 3D→2D 결과도 실패에서 성공으로 변경했다. 나머지 27개 테스트의 정상 기대값과 Task 016까지 기존 603개 테스트의 소스/기대값은 유지했다.
+
+변경된 경계 검사는 단순 성공뿐 아니라 실제 적용 직후에는 접촉을 기다리고, 새 물리 접촉 후에는 대표 Id가 달라도 계획 접촉이 존재하며 검증이 Accepted인지 확인한다. 불필요한 롤백은 테스트 실패다. Task 016-A의 기존 trace를 덮어쓰지 않는다.
+
+신규 `DimensionTargetContactTests` 28개는 다음을 검증한다.
+
+- 계획된 부가 Collider만 지지하는 양방향 성공과, 같은 Identity의 먼/낮은 형상 거부
+- 실제 생성된 목표 접촉을 잃고 다른 원본에만 접지한 경우 및 접촉 전무 상태의 기존 8회 실패/복구
+- 기본/부가 원본 또는 투영 Collider 제거, Identity/깊이 변경 및 투영 재바인딩 거부
+- 필터, Motor/Detector 모드, X 위치와 깊이/회전 제약 오류 거부
+- 새 접촉 뒤 취소, 비영 각속도를 포함한 전체 Rigidbody 스냅샷 복구
+- 읽기 전용 조회 불변성, Probe-only 및 벽 접촉 거부, 무시/비활성/상승 조건 유지
+
+테스트 준비 시 안착 직후의 미세 침투가 기존 중첩 규칙에 따라 부가 Collider를 무시하는 조건과, RequireComponent가 있는 기본 Collider 단독 제거 조건을 분리했다. 자연 안착 후 접촉 검증을 수행하고, 의존성이 있는 단일 원본 제거는 GameObject 제거로 검증한다. 초기 준비 실패 trace와 결과도 Task016B 로그에 남겼다. Runtime 중첩 규칙을 바꾸거나 테스트 기대값으로 이 조건을 숨기지 않았다.
+
+### 지원 범위와 검증 결과
+
+정적 비회전 Box, 같은 명시적 생성기/PhysicsScene, 기존 Capsule/Box/Sphere 및 복합 플레이어의 범위를 유지한다. ContactFilter의 내부 경계 보정, GroundDetector의 실제 접지 기준과 이벤트, 13개 샘플, 15%포인트 히스테리시스, 결정적 선택 규칙, 원본 깊이 정렬, Motor 이동/점프 수치, 중첩 예외 및 실패/취소 복구 정책은 변경하지 않았다.
+
+계획에 포함돼도 실제 무시 중인 접촉은 성공 근거가 되지 않는다. 실행 중 지형/생성 표현을 임의로 이동/추가/교체하는 기능은 확장하지 않았다. 완료 후 대표 발판은 기존 규칙의 A 또는 B일 수 있고, 다음 전환은 그 시점의 대표 발판을 기준으로 새 계획을 만든다. 과거 원본을 강제로 유지하지 않는다.
+
+신규 28개 관련 PlayMode 실행은 28/28 통과했다. 전체 회귀 결과와 최종 Console 및 Editor 상태는 아래 최종 검증 기록에 연결한다. 실제 빌드/다른 플랫폼, 사람의 하드웨어 직접 조작, 장시간 및 모든 Domain/Scene Reload 조합은 이번 검증에 포함하지 않았다. Task 017의 카메라와 최종 입력 방향/속도 변환은 구현하지 않았다.
+
+최종 전체 실행은 **665/665 통과**, 실패/건너뜀/불확정 0개, 소요 56.26초다. 실행 ID는 `2234d708fe6a4e8e9bd73402a6ae8fa7`이다. 기존 Task 016 결과와 fullName을 대조해 603/603, Task 016-A의 메서드 이름 변경을 대응시켜 기존 34개 시나리오 34/34, 신규 28/28을 확인했다. 기존 603개 테스트 소스 변경과 시나리오 누락은 모두 0개다. [FullResults.json](../Logs/Task016B/FullResults.json), [RegressionComparison.json](../Logs/Task016B/RegressionComparison.json)에 근거를 저장했다.
+
+기존 진단과 대응하는 trace 37개는 **정상 전환 36건, 실행 전 공중 거부 1건, 불필요한 롤백 0건**이다. 과거 롤백 8건은 모두 첫 완료 물리 단계에서 계획 접촉=true, 대표 A 또는 B, validation=Accepted, waitingSteps=0을 기록하고 다음 실행 경계에서 성공했다. [BeforeAfterCases.json](../Logs/Task016B/BeforeAfterCases.json)과 `Traces/`에 전후 결과 및 각 물리 단계가 있다. 실제 목표 접촉 상실은 8회 검증까지 SupportChanged, 접촉 전무는 NotGrounded로 유지한 뒤 전체 스냅샷을 복구했다. 세부 성공/실패 사례는 [TargetContactResults.json](../Logs/Task016B/TargetContactResults.json)과 `TargetContactTraces/`에 보존했다.
+
+별도 실제 PlayMode 조회에서도 씬 스폰 `(0,1,-3.5)`의 A에서 2D→3D X=-5 성공, 기본 0.15초 쿨다운 경과 후 3D→2D X=0 성공 및 접지를 확인했다. 조회 동안 프레임은 286회 진행했다. [LiveVerification.json](../Logs/Task016B/LiveVerification.json)은 CLI script run으로 실행 중 상태를 읽은 결과이며, Runtime 로깅이나 검증 코드를 추가하지 않았다. 검증용 파일은 Git 제외 Logs에만 있다.
+
+최종 Unity Console의 groundTruth는 **오류 0개, 경고 0개, compilationFailed=false**이다. Pipeline의 보존 버퍼에는 초기 신규 테스트 준비 중 발생한 RequireComponent 제거 오류 1건이 남아 있지만 현재 Editor Console 및 최종 실플레이 조회 구간의 새 오류/경고는 0개다. Console을 수동으로 비우지 않았으며 초기 기록과 [ConsoleFinal.json](../Logs/Task016B/ConsoleFinal.json)을 구분해 보존했다.
+
+최종 Editor는 PlayMode 정지, sceneDirty=false, autoTick=false, runInBackground=false로 복원했다. 원래 `Prototype_DimensionTransition` 씬과 스폰 `(0,2.5,-3.5)`를 유지했고, 활성 요청/소유 중첩 예외/생성 ProjectionColliderLink 잔존은 0개다. [EditorFinal.json](../Logs/Task016B/EditorFinal.json), [FinalResources.json](../Logs/Task016B/FinalResources.json)에 기록했다.
+
+이번 변경은 Runtime 4개(완료 검증, Detector 조회, Plan/Calculator), 기존 진단 테스트, 신규 목표 접촉 테스트 및 meta, 문서 2개다. 씬/ProjectSettings/InputReader/PlayerMotor/SupportSurface/선택기/ContactFilter/중첩 예외/Session과 위치 복구는 시작 해시와 동일하다. Task 016-A 보고서 및 원본 증거 53개 파일도 유지했다. [ChangeAudit.json](../Logs/Task016B/ChangeAudit.json)과 시작 파일 백업 `Logs/Task016B/Before/`를 참고한다. 브랜치 `feature/dimension-controller`와 HEAD `bd125294982b2036f47198e0087dfe34a2401530`을 유지했고 Git 기록은 변경하지 않았다.
+
+현재 지원 범위에서 **Task 016-B 완료, Task 017 진행 가능**이다. 이번에 확인한 3D→2D 경계 결함을 수정했고 2D→3D 정상 경로도 유지했다. Task 016-A에서 미재현이었던 별도의 2D→3D 현상이 모든 조건에서 없다고 단정하지 않으며, 새 재현 조건이 생기면 별도 진단해야 한다. Logs는 Git 제외 로컬 증거이므로 다른 환경에 공유할 때 별도로 보존해야 한다.

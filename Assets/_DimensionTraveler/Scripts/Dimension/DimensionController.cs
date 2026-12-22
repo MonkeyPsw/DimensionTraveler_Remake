@@ -11,7 +11,7 @@ namespace DimensionTraveler.Dimension
         [SerializeField] private DimensionMode initialDimension = DimensionMode.Dimension3D;
         [SerializeField, Min(0f)] private float cooldownSeconds = DimensionTransitionSession.DefaultCooldown;
         [SerializeField] private InputReader inputReader;
-        [Tooltip("Must implement IDimensionTransitionExecutor. Task 014 provides no physical executor.")]
+        [Tooltip("IDimensionTransitionExecutor. Defaults to DimensionPhysicsTransition on this player when present.")]
         [SerializeField] private MonoBehaviour transitionExecutor;
         private GroundDetector groundDetector;
         private DimensionTransitionSession session;
@@ -39,6 +39,7 @@ namespace DimensionTraveler.Dimension
         {
             groundDetector = GetComponent<GroundDetector>();
             if (inputReader == null) inputReader = GetComponent<InputReader>();
+            if (transitionExecutor == null) transitionExecutor = GetComponent<DimensionPhysicsTransition>();
             session = new DimensionTransitionSession(initialDimension,
                 () => groundDetector != null && groundDetector.isActiveAndEnabled ? groundDetector.State : default,
                 () => Time.timeAsDouble, transitionExecutor as IDimensionTransitionExecutor);

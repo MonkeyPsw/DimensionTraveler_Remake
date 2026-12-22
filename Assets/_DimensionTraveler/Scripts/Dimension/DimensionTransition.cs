@@ -42,4 +42,13 @@ namespace DimensionTraveler.Dimension
         void BeginTransition(DimensionTransition transition, Action<long, DimensionExecutionResult> complete);
         void CancelTransition(long transitionId);
     }
+
+    // Optional physical transaction contract. Legacy/test executors retain the original
+    // same-contact completion rule. Rollback must finish before the session leaves Transitioning.
+    public interface IDimensionTransitionTransaction
+    {
+        DimensionRequestResult ValidateCompletion(DimensionTransition transition);
+        bool TryCommit(long transitionId);
+        bool TryRollback(long transitionId);
+    }
 }

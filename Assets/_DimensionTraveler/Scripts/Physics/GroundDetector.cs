@@ -27,7 +27,8 @@ namespace DimensionTraveler.Grounding
         public GroundGeometryMode GeometryMode => geometryMode;
         public WorldProjectionGenerator ProjectionGenerator => projectionGenerator;
 
-        // Development setup hook. No physical simulation, player repositioning or dimension transition.
+        // Geometry selection hook for setup/transition owners. Clears observations only;
+        // physical collision policy and player repositioning remain the caller's responsibility.
         public void ConfigureGeometry(GroundGeometryMode mode, WorldProjectionGenerator generator = null)
         {
             geometryMode = mode;
@@ -59,6 +60,17 @@ namespace DimensionTraveler.Grounding
         public event Action<bool> GroundedChanged;
         public bool IsGrounded => State.IsGrounded;
         public GroundState State => CalculateState();
+
+        // Observes the existing contact records without selecting a representative, advancing
+        // history, updating the probe or emitting events. Casts/sample scores are not contacts.
+        public bool HasCurrentSupportContact(Collider collider)
+        {
+            if (!isActiveAndEnabled || body == null || collider == null
+                || !GroundContactRules.AllowsGrounding(body.linearVelocity.y)) return false;
+            foreach (var entry in contacts)
+                if (entry.Key.Ground == collider && IsCurrentSupport(entry.Key, entry.Value)) return true;
+            return false;
+        }
 
         private struct ContactSupport
         {
@@ -210,6 +222,7 @@ namespace DimensionTraveler.Grounding
         {
             if (!GroundContactRules.AllowsGrounding(body.linearVelocity.y) || !IsOwnCollider(self)
                 || !GroundContactRules.IsSupportCollider(ground, body, groundLayerMask)
+                || Physics.GetIgnoreCollision(self, ground)
                 || !IsGeometryCandidate(ground) || !GroundContactRules.IsSupportNormal(normal)) return;
             var key = (self, ground);
             // One valid contact per pair suffices; sampling and platform ranking stay unchanged.
@@ -233,6 +246,7 @@ namespace DimensionTraveler.Grounding
         {
             if (!IsOwnCollider(pair.Self)
                 || !GroundContactRules.IsSupportCollider(pair.Ground, body, groundLayerMask)
+                || Physics.GetIgnoreCollision(pair.Self, pair.Ground)
                 || !IsGeometryCandidate(pair.Ground))
                 return false;
             var normal = PhysicsRotation(pair.Ground) * support.GroundNormal;
