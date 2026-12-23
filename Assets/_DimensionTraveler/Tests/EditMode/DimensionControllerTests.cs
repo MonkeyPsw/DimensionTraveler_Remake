@@ -320,5 +320,45 @@ namespace DimensionTraveler.Tests
             executor.Finish();
             Assert.That(session.State, Is.EqualTo(expected == 0 ? DimensionTransitionState.Ready : DimensionTransitionState.Cooldown));
         }
+
+        [Test, Category("Task017A")]
+        public void LiveGateReplacesTimerAndQueriesSeeReleaseWithoutATick()
+        {
+            bool busy = false;
+            session.CooldownSeconds = 10f;
+            session.RequestGate = () => busy;
+            Assert.That(session.RequestToggle(), Is.EqualTo(DimensionRequestResult.Accepted));
+            busy = true;
+            Assert.That(session.RequestToggle(), Is.EqualTo(DimensionRequestResult.AlreadyTransitioning));
+            executor.Finish();
+            now += 100d;
+            Assert.That(session.RequestToggle(), Is.EqualTo(DimensionRequestResult.Cooldown));
+            busy = false;
+            Assert.That(session.State, Is.EqualTo(DimensionTransitionState.Ready));
+            Assert.That(session.Evaluate(DimensionMode.Dimension3D), Is.EqualTo(DimensionRequestResult.Accepted));
+            Assert.That(session.RequestToggle(), Is.EqualTo(DimensionRequestResult.Accepted));
+        }
+
+        [Test, Category("Task017A")]
+        public void CutOrUnavailableCameraAddsNoFixedWait()
+        {
+            session.CooldownSeconds = 10f;
+            session.RequestGate = () => false;
+            session.RequestToggle(); executor.Finish();
+            Assert.That(session.State, Is.EqualTo(DimensionTransitionState.Ready));
+            Assert.That(session.RequestToggle(), Is.EqualTo(DimensionRequestResult.Accepted));
+        }
+
+        [TestCase(false), TestCase(true), Category("Task017A")]
+        public void FailedOrCancelledExecutionDoesNotStartPresentationCooldown(bool cancel)
+        {
+            session.RequestGate = () => false;
+            session.RequestToggle();
+            if (cancel) session.CancelTransition();
+            else executor.Finish(DimensionExecutionResult.Failed);
+            Assert.That(session.CurrentDimension, Is.EqualTo(DimensionMode.Dimension3D));
+            Assert.That(session.State, Is.EqualTo(DimensionTransitionState.Ready));
+            Assert.That(session.RequestToggle(), Is.EqualTo(DimensionRequestResult.Accepted));
+        }
     }
 }

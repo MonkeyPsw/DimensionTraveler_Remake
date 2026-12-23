@@ -13,6 +13,8 @@ namespace DimensionTraveler.Dimension
     {
         [SerializeField] private WorldProjectionGenerator projectionGenerator;
         [SerializeField, Min(1)] private int contactWaitSteps = 8;
+        [Tooltip("Optional presentation-owned movement reference. Unassigned keeps the Task 016 axis policy.")]
+        [SerializeField] private MonoBehaviour velocityPolicy;
         private DimensionController controller;
         private Rigidbody body;
         private GroundDetector detector;
@@ -29,6 +31,8 @@ namespace DimensionTraveler.Dimension
         private DimensionPositionPlan plan;
         private Action<long, DimensionExecutionResult> completion;
         private bool applied, initialized, createdRegistration;
+        private Vector3? velocityOnCommit;
+        private MonoBehaviour velocityOwner;
         private int waitingSteps;
         public bool AutomaticPhysicsSteps { get; set; } = true;
         public bool IsAvailable => isActiveAndEnabled && initialized && projectionGenerator != null
@@ -84,6 +88,7 @@ namespace DimensionTraveler.Dimension
             applied = false;
             waitingSteps = 0;
             LastFailure = null;
+            velocityOnCommit = null; velocityOwner = null;
         }
         private void FixedUpdate() { if (AutomaticPhysicsSteps) ProcessPhysicsStep(); }
         public void ProcessPhysicsStep()
@@ -112,6 +117,13 @@ namespace DimensionTraveler.Dimension
                     var result = placement.ApplyAtPhysicsStep(plan);
                     if (!result.PositionApplied) throw new InvalidOperationException("Position application: " + result.Failure);
                     applied = true;
+                    if (velocityPolicy != null && velocityPolicy.isActiveAndEnabled
+                        && velocityPolicy is IDimensionVelocityPolicy policy && policy.IsAvailable)
+                    {
+                        var converted = policy.ReinterpretVelocity(request, body.linearVelocity, motor.MaximumMoveSpeed);
+                        if (!DimensionPositionCalculator.Finite(converted)) throw new InvalidOperationException("Invalid transition velocity.");
+                        velocityOnCommit = converted; velocityOwner = velocityPolicy;
+                    }
                     var projected = request.Target == DimensionMode.Dimension2D;
                     if (!projectionGenerator.SetProjectionCollisionsEnabled(true)
                         || !ProjectionPlayerCollisionMode.Apply(body, projected, ProjectionPlayerCollisionMode.RuntimePriority))
@@ -217,6 +229,16 @@ namespace DimensionTraveler.Dimension
         public bool TryCommit(long id)
         {
             if (!pending.HasValue || pending.Value.Id != id || !placement.CommitAtPhysicsStep(id)) return false;
+            // New 3D X velocity must not move the body away from its verified source depth
+            // during contact validation. Commit horizontal intent once, retaining current Y
+            // after actual gravity/contact resolution. Rollback keeps the original snapshot.
+            if (velocityOnCommit.HasValue && velocityOwner != null && velocityOwner.isActiveAndEnabled
+                && velocityOwner is IDimensionVelocityPolicy policy && policy.IsAvailable)
+            {
+                var velocity = velocityOnCommit.Value;
+                body.linearVelocity = new Vector3(velocity.x, body.linearVelocity.y, velocity.z);
+            }
+            velocityOnCommit = null; velocityOwner = null;
             var projected = pending.Value.Target == DimensionMode.Dimension2D;
             if (!projected) { contactRegistration?.Dispose(); contactRegistration = null; }
             createdRegistration = false;
@@ -256,6 +278,7 @@ namespace DimensionTraveler.Dimension
             completion = null;
             applied = false;
             if (motor != null) motor.IsTransitionSuspended = false;
+            velocityOnCommit = null; velocityOwner = null;
             return true;
         }
         public void CancelTransition(long id) => TryRollback(id);

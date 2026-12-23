@@ -3,6 +3,12 @@ using DimensionTraveler.Grounding;
 
 namespace DimensionTraveler.Dimension
 {
+    // Optional presentation gate. It reports live state; it never queues a request.
+    public interface IDimensionTransitionRequestGate
+    {
+        bool IsBlockingRequests { get; }
+    }
+
     public enum DimensionMode { Dimension3D, Dimension2D }
     public enum DimensionTransitionState { Ready, Transitioning, Cooldown }
 

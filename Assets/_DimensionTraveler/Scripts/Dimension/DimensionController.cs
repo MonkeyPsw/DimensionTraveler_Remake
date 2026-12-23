@@ -9,6 +9,7 @@ namespace DimensionTraveler.Dimension
     public sealed class DimensionController : MonoBehaviour
     {
         [SerializeField] private DimensionMode initialDimension = DimensionMode.Dimension3D;
+        [Tooltip("Fallback for controllers without a camera request gate. A connected camera replaces this timer.")]
         [SerializeField, Min(0f)] private float cooldownSeconds = DimensionTransitionSession.DefaultCooldown;
         [SerializeField] private InputReader inputReader;
         [Tooltip("IDimensionTransitionExecutor. Defaults to DimensionPhysicsTransition on this player when present.")]
@@ -16,6 +17,14 @@ namespace DimensionTraveler.Dimension
         private GroundDetector groundDetector;
         private DimensionTransitionSession session;
         private InputReader subscribedReader;
+        private IDimensionTransitionRequestGate requestGate;
+        internal void SetRequestGate(IDimensionTransitionRequestGate gate)
+        {
+            requestGate = gate;
+            if (session != null) session.RequestGate = ReadRequestGate;
+        }
+        private bool ReadRequestGate() => requestGate != null
+            && (!(requestGate is Object unityObject) || unityObject != null) && requestGate.IsBlockingRequests;
 
         public DimensionMode CurrentDimension => session != null ? session.CurrentDimension : initialDimension;
         public DimensionTransitionState TransitionState => session?.State ?? DimensionTransitionState.Ready;
@@ -44,6 +53,7 @@ namespace DimensionTraveler.Dimension
                 () => groundDetector != null && groundDetector.isActiveAndEnabled ? groundDetector.State : default,
                 () => Time.timeAsDouble, transitionExecutor as IDimensionTransitionExecutor);
             session.CooldownSeconds = cooldownSeconds;
+            if (requestGate != null) session.RequestGate = ReadRequestGate;
             session.SetEnabled(isActiveAndEnabled);
         }
         private void OnEnable()

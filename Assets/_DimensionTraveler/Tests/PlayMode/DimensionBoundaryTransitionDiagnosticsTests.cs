@@ -59,7 +59,9 @@ namespace DimensionTraveler.Tests
                 .Last(s => s.path == ScenePath);
             physics = scene.GetPhysicsScene();
             controller = scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<DimensionController>()).Single();
+            DimensionPhysicsSceneFixture.DisablePresentation(scene);
             body = controller.GetComponent<Rigidbody>();
+            body.interpolation = RigidbodyInterpolation.None; // This fixture explicitly simulates native poses, without render frames.
             motor = controller.GetComponent<PlayerMotor>(); motor.enabled = !localPhysics;
             ground = controller.GetComponent<GroundDetector>();
             executor = controller.GetComponent<DimensionPhysicsTransition>(); executor.AutomaticPhysicsSteps = !localPhysics;
@@ -74,6 +76,8 @@ namespace DimensionTraveler.Tests
             now = Time.timeAsDouble; step = 0; recording = everApplied = false; frames.Clear();
             request = default; preview = default; caseSuffix = "";
             Assert.That(executor.IsAvailable, Is.True, executor.LastFailure);
+            yield return DimensionPhysicsSceneFixture.StartInTwoD(controller, localPhysics ? (Action)(() => Step()) : null);
+            everApplied = false;
         }
 
         [UnityTearDown]
@@ -256,12 +260,13 @@ namespace DimensionTraveler.Tests
             for (int i = 0; i < 3; i++) Step();
             Assert.That(ground.IsGrounded, Is.False);
             recording = true; caseSuffix = "_Airborne"; Capture("beforeRequest", 0f);
+            var previousId = controller.LastTransitionId;
             var result = controller.RequestToggle(); Capture("requestRejected", 0f); Step(); Capture("terminal", 0f);
             WriteTrace(0, -1, false, "Stopped", result.ToString(), "RejectedBeforeExecution");
             Assert.That(result, Is.EqualTo(DimensionRequestResult.NotGrounded));
             Assert.That(controller.ActiveTransition.HasValue, Is.False);
             Assert.That(everApplied, Is.False);
-            Assert.That(controller.LastTransitionId, Is.Zero);
+            Assert.That(controller.LastTransitionId, Is.EqualTo(previousId), "Rejected input must not issue a new request ID.");
             Assert.That(executor.LastFailure, Is.Null);
         }
 
@@ -284,7 +289,7 @@ namespace DimensionTraveler.Tests
                         Assert.That(ground.IsGrounded, Is.True);
                         float edge = (sources[boundary].bounds.max.z + sources[boundary + 1].bounds.min.z) * 0.5f;
                         Keys(Key.A);
-                        for (int i = 0; i < 120 && body.position.z > edge + 0.14f; i++) yield return new WaitForFixedUpdate();
+                        for (int i = 0; i < 120 && body.position.z > edge + 0.30f; i++) yield return new WaitForFixedUpdate();
                         Keys();
                         for (int i = 0; i < 12; i++) yield return new WaitForFixedUpdate();
                         Assert.That(ground.State.SupportSurface.SourceCollider, Is.SameAs(sources[source]));
@@ -398,7 +403,7 @@ namespace DimensionTraveler.Tests
                 failure = executor.LastFailure, scenePath = ScenePath,
                 sourceBounds = sources.Select(c => c.name + " center=" + c.bounds.center + " size=" + c.bounds.size).ToArray(),
                 frames = frames.ToArray() };
-            var directory = Path.GetFullPath(Path.Combine(Application.dataPath, "../Logs/Task016B/Traces"));
+            var directory = Path.GetFullPath(Path.Combine(Application.dataPath, "../Logs/Task017A/PhysicsRegressionTraces"));
             Directory.CreateDirectory(directory);
             File.WriteAllText(Path.Combine(directory, id + ".json"), JsonUtility.ToJson(trace, true));
             TestContext.Out.WriteLine(id + " => " + outcome + "; " + executor.LastFailure);

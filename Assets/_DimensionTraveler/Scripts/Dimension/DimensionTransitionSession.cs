@@ -20,9 +20,21 @@ namespace DimensionTraveler.Dimension
         private Collider sourceCollider;
         private float cooldownSeconds = DefaultCooldown;
         private DimensionRequestResult? pendingAbort;
+        internal Func<bool> RequestGate { get; set; }
 
         public DimensionMode CurrentDimension { get; private set; }
-        public DimensionTransitionState State { get; private set; }
+        private DimensionTransitionState state;
+        public DimensionTransitionState State
+        {
+            get
+            {
+                if (state != DimensionTransitionState.Transitioning && RequestGate != null)
+                    state = RequestGate()
+                        ? DimensionTransitionState.Cooldown : DimensionTransitionState.Ready;
+                return state;
+            }
+            private set => state = value;
+        }
         public DimensionRequestResult LastRequestResult { get; private set; }
         public DimensionRequestResult LastTransitionResult { get; private set; }
         public long LastTransitionId { get; private set; }
@@ -130,8 +142,10 @@ namespace DimensionTraveler.Dimension
             CurrentDimension = transition.Target;
             ActiveTransition = null;
             LastRequestResult = LastTransitionResult = DimensionRequestResult.Succeeded;
-            cooldownUntil = readTime() + CooldownSeconds;
-            State = CooldownSeconds > 0f ? DimensionTransitionState.Cooldown : DimensionTransitionState.Ready;
+            // A connected camera replaces the timer, including zero-duration cuts.
+            cooldownUntil = RequestGate == null ? readTime() + CooldownSeconds : 0d;
+            State = RequestGate == null && CooldownSeconds > 0f
+                ? DimensionTransitionState.Cooldown : DimensionTransitionState.Ready;
             ClearSupport();
         }
 
@@ -191,7 +205,7 @@ namespace DimensionTraveler.Dimension
             }
             if (ActiveTransition.HasValue && !ExecutorAvailable)
                 Abort(ActiveTransition.Value.Id, DimensionRequestResult.ExecutorUnavailable);
-            if (State == DimensionTransitionState.Cooldown && readTime() >= cooldownUntil)
+            if (RequestGate == null && State == DimensionTransitionState.Cooldown && readTime() >= cooldownUntil)
                 State = DimensionTransitionState.Ready;
         }
     }

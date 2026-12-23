@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System.Collections;
+using System;
 using System.Linq;
 using DimensionTraveler.Dimension;
 using DimensionTraveler.Grounding;
@@ -14,7 +15,7 @@ namespace DimensionTraveler.Tests
 {
     public class DimensionPhysicsSceneTests
     {
-        [UnityTest]
+        [UnityTest, Category("Task017A")]
         public IEnumerator StoredDevelopmentSceneRunsRealInputFixedUpdatePhysicsAndAirRejection()
         {
             using (var input = new SimulatedInputSettingsScope())
@@ -31,7 +32,12 @@ namespace DimensionTraveler.Tests
                         new LoadSceneParameters(LoadSceneMode.Single));
                     var controller = SceneManager.GetActiveScene().GetRootGameObjects()
                         .SelectMany(go => go.GetComponentsInChildren<DimensionController>()).Single();
+                    DimensionPhysicsSceneFixture.DisablePresentation(controller.gameObject.scene);
+                    yield return DimensionPhysicsSceneFixture.StartInTwoD(controller);
                     var body = controller.GetComponent<Rigidbody>();
+                    body.interpolation = RigidbodyInterpolation.None;
+                    body.position = new Vector3(0f, 2.5f, -3.5f); body.PublishTransform();
+                    yield return new WaitForFixedUpdate();
                     var ground = controller.GetComponent<GroundDetector>();
                     var executor = controller.GetComponent<DimensionPhysicsTransition>();
                     for (var i = 0; i < 160 && !ground.IsGrounded; i++) yield return new WaitForFixedUpdate();
@@ -48,15 +54,17 @@ namespace DimensionTraveler.Tests
                     Assert.That(controller.GetComponent<DimensionOverlapExceptions>().OwnedPairCount, Is.GreaterThan(0));
                     var id = controller.LastTransitionId;
                     Keys(); Keys(Key.E);
-                    Assert.That(controller.LastRequestResult, Is.EqualTo(DimensionRequestResult.Cooldown));
-                    yield return new WaitForSeconds(0.08f);
-                    Keys(Key.E);
-                    Assert.That(controller.LastTransitionId, Is.EqualTo(id), "Held key must not replay after cooldown.");
-                    Keys(); Keys(Key.E);
+                    // This scene has a registered camera gate, but presentation is disabled.
+                    // There is no real blend to wait for and no fallback timer is added.
+                    Assert.That(controller.LastRequestResult, Is.EqualTo(DimensionRequestResult.Accepted));
+                    Assert.That(controller.LastTransitionId, Is.EqualTo(id + 1));
                     for (var i = 0; i < 12 && controller.TransitionState == DimensionTransitionState.Transitioning; i++)
                         yield return new WaitForFixedUpdate();
                     Assert.That(controller.CurrentDimension, Is.EqualTo(DimensionMode.Dimension2D), executor.LastFailure);
                     Assert.That(body.position.x, Is.EqualTo(0f).Within(0.0001f));
+                    yield return new WaitForSeconds(0.08f); Keys(Key.E);
+                    Assert.That(controller.LastTransitionId, Is.EqualTo(id + 1), "Held key must not replay after recovery.");
+                    Keys();
                     Keys(Key.Space);
                     yield return null;
                     for (var i = 0; i < 5 && body.linearVelocity.y < 1f; i++) yield return new WaitForFixedUpdate();
@@ -84,6 +92,38 @@ namespace DimensionTraveler.Tests
                 }
                 finally { InputSystem.RemoveDevice(keyboard); }
             }
+        }
+    }
+
+    // These pre-Task017 cases isolate the original physics contract. The development scene
+    // now starts in 3D; use a real successful transition to prepare their unchanged 2D scenarios.
+    internal static class DimensionPhysicsSceneFixture
+    {
+        internal static void DisablePresentation(Scene scene)
+        {
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                foreach (var c in root.GetComponentsInChildren<DimensionTraveler.Cameras.DimensionCameraCoordinator>()) c.enabled = false;
+                foreach (var b in root.GetComponentsInChildren<Unity.Cinemachine.CinemachineBrain>()) b.enabled = false;
+            }
+        }
+        internal static IEnumerator StartInTwoD(DimensionController controller, Action physicsStep = null)
+        {
+            if (controller.CurrentDimension == DimensionMode.Dimension2D) yield break;
+            var detector = controller.GetComponent<GroundDetector>();
+            var oldCooldown = controller.CooldownSeconds; controller.CooldownSeconds = 0f;
+            for (int i = 0; i < 180 && !detector.IsGrounded; i++)
+            {
+                if (physicsStep != null) physicsStep(); else yield return new WaitForFixedUpdate();
+            }
+            Assert.That(controller.RequestTransition(DimensionMode.Dimension2D), Is.EqualTo(DimensionRequestResult.Accepted));
+            for (int i = 0; i < 14 && controller.TransitionState == DimensionTransitionState.Transitioning; i++)
+            {
+                if (physicsStep != null) physicsStep(); else yield return new WaitForFixedUpdate();
+            }
+            Assert.That(controller.LastTransitionResult, Is.EqualTo(DimensionRequestResult.Succeeded));
+            Assert.That(controller.CurrentDimension, Is.EqualTo(DimensionMode.Dimension2D));
+            controller.CooldownSeconds = oldCooldown;
         }
     }
 }

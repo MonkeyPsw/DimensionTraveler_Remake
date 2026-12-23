@@ -9,9 +9,9 @@ namespace DimensionTraveler.Player
     public sealed class PlayerMotor : MonoBehaviour
     {
         [SerializeField] private InputReader inputReader;
-        [Tooltip("Temporary test mode. A future Dimension Controller can set MovementMode.")]
+        [Tooltip("The active DimensionPhysicsTransition sets the physical movement mode.")]
         [SerializeField] private PlayerMovementMode testMovementMode = PlayerMovementMode.TwoD;
-        [Tooltip("Explicit movement reference; may later be the target camera's final orientation.")]
+        [Tooltip("Stable target-camera movement basis. Do not use the blending output camera as this reference.")]
         [SerializeField] private Transform movementCamera;
         [SerializeField, Min(0f)] private float maximumMoveSpeed = 6f;
         [SerializeField, Min(0f)] private float groundAcceleration = 35f;
@@ -34,6 +34,7 @@ namespace DimensionTraveler.Player
         private bool jumpInProgress;
 
         public bool IsGrounded => groundContact != null && groundContact.IsGrounded;
+        public float MaximumMoveSpeed => maximumMoveSpeed;
         // A physical transition owns the intervening steps; input/jump buffering remains intact.
         public bool IsTransitionSuspended { get; internal set; }
 

@@ -1,5 +1,7 @@
 # PlayerMotor — 이동과 점프
 
+Task 017은 기존 Motor 수치를 유지하면서 개발 씬의 이동 기준을 Cinemachine 출력과 분리된 안정적인 목표 방향으로 연결했다. `InputReader`는 기존 Player/Look 액션도 독립 복제해 읽고, `DimensionCameraCoordinator`가 3D 회전과 이동 기준을 조정한다. 수평 속도 재해석은 실제 물리 성공 커밋에서 한 번 적용한다. [DimensionController.md의 Task 017 절](DimensionController.md#task-017--cinemachine-카메라와-이동-연동)에 정책과 검증을 정리했다. 아래 Task 010까지의 문서와 검증 수치는 당시 이력이다.
+
 Task 002~006의 구현과 Task 007~010 이후의 현재 연결을 설명한다. 기준은 Unity 6000.7.0f1의 C# 소스와 `Prototype_Bootstrap` 직렬화 설정이다. 문서화 작업에서는 Unity 실행, 테스트 재실행 및 코드 변경을 하지 않았다.
 
 ## 목적과 책임
@@ -169,3 +171,15 @@ Task 010의 `WorldProjectionPhysicsTests` 중 두 모드 조건은 원본 깊이
 - 충돌/마찰은 Unity 물리가 처리한다. Motor가 지형 속도를 더하는 이동 발판 동승, 경사면 전용 이동, 사용자 정의 중력, 벽 점프나 다중 점프는 없다.
 - 공개 수동 API는 유효한 입력과 같은 시간 축의 호출을 전제로 한다. 모든 비정상 Vector/시간/속도 값에 대한 범용 검증 계층은 없다.
 - 씬 기본값과 수식 계약을 대조했으며 이번 문서 작업에서 새 런타임 결함을 재현한 것은 아니다. 향후 투영 접촉의 원본 조회와 수명 관리는 [WorldProjection.md](WorldProjection.md)에 정리했다.
+
+## Task 017 이동 기준과 속도 연결
+
+Motor의 실제 방향 계산은 기존 `PlayerMotorMath.CalculateDirection`을 그대로 사용한다. 2D는 input.x를 월드 Z로 변환하며 카메라 회전과 input.y를 무시한다. 3D는 `MovementCamera`의 수평 right/forward를 사용한다. 개발 씬에서 이 참조는 Main Camera가 아니라 Coordinator의 `Stable Movement Reference`다. 이 Transform은 3D 목표 yaw만 반영하고 Cinemachine Blend에는 회전하지 않는다. 자유 회전 입력을 받으면 의도된 yaw 변경만 반영한다.
+
+`MaximumMoveSpeed` 읽기 전용 속성을 추가해 전환 정책이 실제 Motor의 속도 상한을 사용하게 했다. 기본 최대 속도 6, 지상 가속/감속 35/45, 공중 28/32, 점프 높이와 코요테/버퍼 수치는 변경하지 않았다. 새 입력을 우선해 기존 관성을 즉시 반전하지 않으며 반대 입력도 Motor의 기존 가속 규칙을 따른다.
+
+`DimensionTransitionVelocity`는 3D 수평 속력을 출발 카메라의 화면 수평 진행 부호에 따라 ±Z로 재배치한다. 내적의 절댓값이 0.001m/s 이하로 모호하면 0으로 하고 임의의 좌우 방향을 만들지 않는다. 2D→3D에서는 기존 부호 있는 Z 속도를 목표 3D 카메라의 수평 right로 옮긴다. 수평 속도는 기존 상한 이내이며 반복 전환으로 속력을 늘리지 않는다. 입력 유무를 속도의 생성 근거로 삼지 않는다.
+
+물리 적용 경계에서 원래 수평 속도로 변환값을 계산해 두고, 실제 새 접촉과 Task 016-B 검증을 통과한 `TryCommit` 경계에서 적용한다. 접촉 확인 전에는 기존 Task 016의 축 정책을 유지한다. 특히 2D→3D의 새 X 속도로 검증 깊이에서 먼저 이동하는 일을 피한다. 커밋 시 Y는 그때의 실제 중력/접촉 해결 결과를 유지하고 각속도는 건드리지 않는다. 실패/취소 시 미적용 변환값을 버리고 기존 Placement 스냅샷으로 복구한다.
+
+카메라/속도 정책은 선택적 연결이다. Coordinator가 없는 기존 씬과 독립 물리 fixture는 기존 Task 016 축 정책을 유지한다. Coordinator가 비활성화되면 소유하던 Motor 참조를 복원하고 새 속도 정책을 적용하지 않는다. 이동과 점프를 새로 구현하거나 Main Camera Blend에 Rigidbody 방향을 종속시키지 않는다.

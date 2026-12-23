@@ -1,6 +1,6 @@
 {
     "name": "DimensionTraveler.PlayMode.Tests",
-    "references": ["DimensionTraveler.Runtime", "Unity.InputSystem"],
+    "references": ["DimensionTraveler.Runtime", "Unity.InputSystem", "Unity.Cinemachine"],
     "autoReferenced": false,
     "optionalUnityReferences": ["TestAssemblies"]
 }

@@ -1,6 +1,6 @@
 # Dimension Controller — 차원 상태 및 전환 요청 관리
 
-Task 014의 구현이다. `DimensionMode`는 실제 게임 차원의 상태 기준을 준비하지만, 이 단계에서 실행 성공은 **테스트 실행 주체의 완료 확인**이다. 실제 플레이어 이동, 물리 표현 교체 또는 카메라 전환의 성공을 의미하지 않는다.
+Task 014부터의 구현 기록이다. Task 014 단계에서 실행 성공은 **테스트 실행 주체의 완료 확인**이며, 뒤의 Task 015~017에서 실제 위치, 물리, 카메라를 연결했다. 현재 카메라 연결 환경의 요청 제한은 아래 **Task 017-A**를 따른다. 과거의 고정 쿨다운 및 Blend 중 재전환 허용 설명은 해당 단계의 기록이다.
 
 ## 상태와 소유권
 
@@ -17,10 +17,10 @@ stateDiagram-v2
     Ready --> Transitioning: 유효 요청 및 실행 주체 존재
     Transitioning --> Cooldown: 성공 통지 및 완료 조건 재검증
     Transitioning --> Ready: 실패 / 취소 / 조건 무효 / 실행 주체 중단
-    Cooldown --> Ready: 성공 시점부터 제한 시간 경과
+    Cooldown --> Ready: 카메라 Blend 종료 또는 독립 실행의 제한 시간 경과
 ```
 
-쿨다운 0이면 성공 직후 Ready로 복귀한다. 요청 거부는 현재 차원과 진행 상태를 변경하지 않는다. 쿨다운 만료와 실행 주체 중단은 `Update`에서 처리하며 새 요청 직전에도 확인한다.
+카메라 Gate가 없는 독립 실행에서만 `CooldownSeconds` 타이머를 사용하며, 0이면 성공 직후 Ready로 복귀한다. 카메라가 연결되면 타이머를 대체해 실제 Blend 상태를 조회한다. 요청 거부는 차원과 실행 요청을 변경하거나 입력을 저장하지 않는다. 실행 주체 중단과 독립 실행의 타이머 만료는 `Update` 및 새 요청 직전에 처리한다.
 
 ## 클래스와 책임
 
@@ -46,7 +46,7 @@ Session은 외부 컴포넌트에 공개되지 않는다. EditMode에서는 기�
 - `LastTransitionId`는 가장 최근 승인 실행의 ID이며, 완료 후에도 남는다. ID는 Controller 수명 안에서 증가하고 재활성화 시 초기화하지 않는다.
 - `LastRequestResult`는 마지막 요청/완료 처리 결과다. 중복 요청을 거부하면 그 거부 이유로 갱신되고, 진행 중 실행이 완료되면 완료 결과로 갱신된다.
 - `LastTransitionResult`는 가장 최근 승인 실행의 상태/결과다. 추가 요청 거부로 덮어쓰지 않으므로 실행 결과를 별도로 확인할 수 있다.
-- `CanToggle`과 `EvaluateTransition(target)`은 현재 조건을 조회한다. 요청을 제출하거나 결과/선택 이력/쿨다운을 갱신하지 않는다. 시간이 지났더라도 다음 Update 또는 실제 요청에서 쿨다운 만료를 처리하기 전에는 Cooldown으로 조회될 수 있다.
+- `CanToggle`과 `EvaluateTransition(target)`은 현재 조건을 조회하며 요청 제출, 결과 변경, 선택 이력 갱신이나 입력 재실행을 하지 않는다. 카메라 Gate 연결 시 `TransitionState`를 포함해 현재 Blend 제한을 즉시 반영하므로 다음 Update를 기다리지 않는다. 독립 실행의 타이머는 다음 Update 또는 실제 요청 전까지 Cooldown으로 조회될 수 있다.
 
 요청은 승인 시 Accepted를 반환한다. 실행 주체가 `BeginTransition` 안에서 동기 완료하면 Succeeded 또는 해당 실패 결과를 즉시 반환한다. 비동기 완료의 최종 결과는 위 조회 속성으로 확인한다.
 
@@ -568,3 +568,217 @@ A/B 경계에서 원본 B의 투영 접촉을 유지해도 대표는 A, B/C 경�
 이번 변경은 Runtime 4개(완료 검증, Detector 조회, Plan/Calculator), 기존 진단 테스트, 신규 목표 접촉 테스트 및 meta, 문서 2개다. 씬/ProjectSettings/InputReader/PlayerMotor/SupportSurface/선택기/ContactFilter/중첩 예외/Session과 위치 복구는 시작 해시와 동일하다. Task 016-A 보고서 및 원본 증거 53개 파일도 유지했다. [ChangeAudit.json](../Logs/Task016B/ChangeAudit.json)과 시작 파일 백업 `Logs/Task016B/Before/`를 참고한다. 브랜치 `feature/dimension-controller`와 HEAD `bd125294982b2036f47198e0087dfe34a2401530`을 유지했고 Git 기록은 변경하지 않았다.
 
 현재 지원 범위에서 **Task 016-B 완료, Task 017 진행 가능**이다. 이번에 확인한 3D→2D 경계 결함을 수정했고 2D→3D 정상 경로도 유지했다. Task 016-A에서 미재현이었던 별도의 2D→3D 현상이 모든 조건에서 없다고 단정하지 않으며, 새 재현 조건이 생기면 별도 진단해야 한다. Logs는 Git 제외 로컬 증거이므로 다른 환경에 공유할 때 별도로 보존해야 한다.
+
+## Task 017 — Cinemachine 카메라와 이동 연동
+
+기존 물리 성공/실패/취소와 Task 016-B의 완료 조건 위에 카메라 및 수평 속도 정책을 연결했다. 현재 차원은 여전히 DimensionController만 소유한다. Camera Coordinator는 확정된 CurrentDimension을 관측하며 별도 전환 상태머신이나 쿨다운을 만들지 않는다. 위 Task 기록과 원래 두 Prototype 씬은 보존한다.
+
+### 설치 API와 구성
+
+실제 manifest와 PackageCache의 Cinemachine 버전은 **6.7.0**, 네임스페이스는 `Unity.Cinemachine`이다. `CinemachineCamera`, `CinemachineBrain`, `CinemachinePositionComposer`, `LensSettings`의 설치 소스와 문서를 확인해 사용했다. Input System도 설치된 6.7.0이며 기존 `Player/Look`의 Pointer delta, Gamepad rightStick 및 Joystick 바인딩을 재사용한다. 패키지/입력 자산을 변경하지 않았다.
+
+| 구성 | 역할 |
+| --- | --- |
+| 기존 Main Camera + CinemachineBrain | 유일한 출력 Camera, LateUpdate에서 Cinemachine 상태 출력 |
+| 3D Orbit Camera + Position Composer | 제한 yaw/pitch와 고정 범위 거리, 플레이어 중심 구도와 추적 |
+| 2D Side Camera + Position Composer | 정확한 측면 Orthographic 구도와 수평/수직 데드존 |
+| 3D Follow Anchor / 2D Plane Follow Anchor | 현재 확정 모드의 렌더링 위치 전달, 미확정 물리 배치 중 동결 |
+| Stable Movement Reference | 3D 목표 yaw만 가진 이동 기준, Main Camera Blend와 독립 |
+| DimensionCameraCoordinator | 입력 각도, 확정 차원에 따른 Priority, Blend와 소유 설정 수명 |
+
+추적, Damping과 데드존은 Position Composer가 담당한다. Coordinator가 별도의 추적 수식을 구현하지 않는다. 3D에서는 카메라 방향과 Tracking Target의 화면 중앙 구도 및 CameraDistance로 플레이어 중심 회전을 구성한다. Rigidbody 회전은 카메라에서 쓰지 않는다.
+
+### 기본 튜닝과 정확한 2D 구도
+
+| 항목 | 초기값 및 의미 |
+| --- | --- |
+| 3D yaw / pitch | -90도 / 18도 |
+| 수직 회전 범위 | -10 ~ +45도, Inspector 조정 |
+| 수평 회전 | 360도 wrap |
+| 3D 거리 | 7m, Inspector 범위 4 ~ 10m |
+| Pointer 감도 | delta당 0.12도, 프레임 시간 재곱하지 않음 |
+| Stick 감도 | 초당 120도, unscaledDeltaTime 적용 |
+| 3D Damping | camera-space 각 축 0.25 |
+| 2D 방향 | Quaternion.Euler(0,-90,0), forward=-X, right=+Z, up=+Y |
+| 2D Lens / 거리 | Orthographic, Size=3.65, X=+7에서 평면 관찰 |
+| 2D 데드존 | 화면 너비 0.20, 높이 0.15, 독립 조절 |
+| 2D Damping | camera-space 수평/수직 0.35, 깊이 0 |
+| Blend | EaseInOut, 기본 0.35초, Inspector 조정 |
+
+2D 활성 추적점은 항상 `(0, player.y, player.z)`다. 플레이어 깊이가 화면 수평 위치나 활성 2D 카메라 깊이로 들어오지 않는다. Pitch, Roll과 Dutch는 0이며 3D 회전 입력은 2D 및 미확정 물리 전환 중에는 무시한다. 데드존과 Damping은 각 Position Composer Inspector에서 조정한다. Hard Limits와 Lookahead는 사용하지 않는다. 거리의 사용자 조작 입력은 추가하지 않았으며 3D 거리 튜닝은 Coordinator Inspector에서 한다.
+
+2D는 요청한 기본 Orthographic을 채택했다. 3D FOV=55도와 2D Size=3.65는 7m 초점 거리의 크기를 근사해 모드 변경 시 주 피사체의 크기 차이를 줄인다. 각 Camera의 비활성 Lens 파라미터도 해당 초점 거리의 화면 크기로 맞춰 기본값이 끼어드는 크기 변화를 방지한다. Cinemachine의 Perspective/Orthographic Lens mode는 수치처럼 연속 보간되지 않고 Blend 중간에 선택된다. 별도 투영 행렬 보간이나 왜곡 효과는 추가하지 않았다.
+
+### 확정 후 Blend와 깊이 Warp
+
+물리 요청 승인 → 기존 배치/충돌 모드 적용 → 새 실제 접촉 → Task 016-B 완료 검증 → 물리 성공 커밋과 CurrentDimension 갱신 → Coordinator의 목표 Camera 선택 → Brain Blend 순서를 유지한다. 카메라 Blend 완료는 논리적 성공 조건이 아니다.
+
+미확정 전환 동안 추적 Anchor를 고정한다. 목표 위치에 잠시 배치되었다가 실패/취소되어도 우선순위나 확정 시점을 먼저 바꾸지 않는다. 성공이 확정된 순간에는 출발 Shot에 깊이 이동을 반영하고 `CinemachineCamera.OnTargetObjectWarped`로 알린 뒤 목표 Shot으로 Blend한다. 이 보정 없이 5m 등의 물리 깊이 이동을 일반 추적으로 처리하면 Blend 초반에 플레이어가 크게 확대되거나 프레임 밖으로 벗어날 수 있다. 실제 출력 Camera와 Viewport 위치도 검사했다.
+
+Warp는 시각적 좌표계 보정이며 물리 Collider를 이동시키지 않는다. **2D가 활성인 동안** Side Anchor X=0과 Camera X=거리 규칙을 유지한다. 3D로 떠나는 비활성 Side Shot은 Blend 출발 구도를 보존하기 위한 깊이 offset을 잠시 가질 수 있다. 2D에 들어올 때는 Anchor를 X=0으로 복원하고 incoming camera의 PreviousStateIsValid를 초기화한다. 카메라 초기화와 동결은 Cinemachine의 상태/추적 API 범위에서 처리한다.
+
+0.15초 쿨다운은 그대로다. 0.35초 Blend 중에도 기존 쿨다운과 접지 조건을 만족하면 반대 요청을 허용한다. 추가 차단 상태나 요청 큐를 두지 않고, 물리 성공이 새로 확정되면 Cinemachine의 중단 Blend로 현재 출력에서 다음 시점으로 연결한다. 반복 반대 요청과 최종 Main Camera 위치/회전, Lens 및 상태 일관성을 검증했다.
+
+개발 씬의 Rigidbody는 Interpolate를 사용한다. Coordinator의 LateUpdate(-50)가 렌더링 Transform의 위치를 활성 추적점에 전달하고 Brain(실행 순서 100)이 LateUpdate에서 출력한다. 물리 단계와 접촉 확인은 기존 FixedUpdate 순서다. Main Camera를 이동 기준으로 읽지 않는다.
+
+### 이동 기준과 수평 속도 정책
+
+3D 이동은 기존 PlayerMotorMath의 수평 right/forward 계산과 대각선 제한을 재사용한다. Motor.MovementCamera만 Stable Movement Reference로 연결한다. 이 기준은 목표 3D yaw를 사용하며 Blend 중 Main Camera의 중간 회전을 따라가지 않는다. 자유 회전 입력이 있을 때만 의도된 yaw 변경을 반영한다. 2D는 기존 input.x→월드 ±Z이고 카메라 회전과 input.y를 무시한다.
+
+| 3D→2D 후보 | 특성 및 판단 |
+| --- | --- |
+| A, 월드 Z만 유지 | 단순하지만 3D 카메라가 회전하면 화면 수평 이동의 대부분이 사라질 수 있음 |
+| B, 기존 수평 속력과 진행 부호 유지 | 기존 진행을 기준으로 관성을 보존하며 새 입력 때문에 즉시 방향을 뒤집지 않음. 채택 |
+| C, 새 입력 방향 우선 | 입력이 없으면 결정할 수 없고 반대 입력 순간에 관성을 강제로 뒤집을 수 있어 미채택 |
+
+채택한 B의 부호는 **출발 3D 카메라의 수평 right와 기존 수평 속도의 내적**으로 정한다. 절댓값이 0.001m/s 이하면 화면 수평 진행이 모호하므로 Z 속도를 0으로 한다. 명확하면 기존 수평 속력의 크기를 기존 최대 속도 이내에서 유지해 ±Z로 옮긴다. 무입력 관성도 방향이 명확할 때만 이어지며 임의의 기본 부호를 사용하지 않는다.
+
+예를 들어 yaw=-90도일 때 `(vx,vz)=(3,4)`는 +Z 속력 5가 된다. 같은 시점의 순수 X 속도는 화면 깊이 진행이므로 0이 된다. yaw=0도에서는 +X 진행이 화면 오른쪽이어서 +Z로 이어진다. 기준 카메라 방향 의존성은 의도한 화면 진행 연속성 정책이며, Pitch는 속력이나 부호에 영향을 주지 않는다.
+
+2D→3D는 기존 부호 있는 Z 속도를 목표 3D의 수평 right로 옮긴다. 기존 +Z는 목표 화면 오른쪽, -Z는 왼쪽 관성으로 연결한다. 반대 입력이나 새 W/S 입력은 기존 Motor의 가속/감속으로 방향을 바꾸며 속도 변환이 새 입력을 우선하지 않는다. 최대 6m/s 및 기존 성능 수치를 유지하고 반복 변환에서 수평 속력을 증폭하지 않는다.
+
+### 적용 시점과 복구
+
+속도 정책은 선택적인 `IDimensionVelocityPolicy`로 연결했다. 물리 배치 직후 원래 수평 속도로 변환값을 계산해 보관하고, **실제 접촉을 확인한 TryCommit의 물리 경계에서 한 번 적용**한다. 특히 2D→3D의 새 X 속도를 접촉 시뮬레이션 전에 적용하면 기존 원본 깊이 검증을 벗어나므로, 접촉 확인 전에는 기존 Task 016 축 정책을 유지한다. Task 016-B의 ValidateCompletion 및 HasCurrentSupportContact는 수정하지 않았다.
+
+커밋 때 Y는 그 순간의 실제 중력/접촉 해결 결과를 보존하고 각속도는 변경하지 않는다. 전환 전 Y를 다시 덮어써 물리 해결을 역행하지 않는다. 실패/취소 시 변환 예정값을 버리고 기존 Placement가 위치, 회전, 선속도, 각속도와 제약을 복구한다. 카메라가 없는 씬과 비활성 Coordinator는 기존 Task 016 축 정책을 사용한다.
+
+Coordinator는 자신이 바꾼 Motor 참조, Camera Priority와 Brain DefaultBlend를 저장/복원한다. 재활성화 시 Controller의 현재 차원으로 다시 동기화한다. 런타임 Camera/추적 객체를 계속 생성하지 않으며 개발 씬에 명시한 세 Transform을 재사용한다. 물리 입력 수집과 점프 버퍼, Motor 일시 중단 및 GroundDetector 이벤트는 기존 경로를 유지한다.
+
+### 개발 씬 조작
+
+`Prototype_DimensionTransition`은 이제 원본 A의 3D 위치 `(-5,2.5,-2.25)`에서 시작해 착지한다. 기존 겹침 시험용 C에 초기부터 끼지 않도록 스폰 Z를 조정했다. 원본 A/B/C의 지형 배치와 Collider는 변경하지 않았다. Main Camera 하나에 Brain을 추가하고 두 CinemachineCamera와 Coordinator를 연결했다. `Prototype_Bootstrap`과 `Prototype_Projection2D`는 유지한다.
+
+1. 씬을 열고 Play한다. 3D에서 마우스 또는 게임패드 오른쪽 스틱으로 시점을 회전한다.
+2. WASD/방향키는 현재 목표 3D 카메라 기준 X/Z 이동이다. Space는 기존 점프다.
+3. 착지 상태에서 E로 2D 전환한다. 물리 성공 후 약 0.35초 동안 정확한 측면 시점으로 이동한다.
+4. 2D에서 A/왼쪽은 -Z, D/오른쪽은 +Z이다. 상하 이동 입력과 카메라 회전 입력은 무시한다.
+5. 다시 E로 3D 복귀한다. 쿨다운 이후라면 Blend 중에도 반대 요청을 낼 수 있다. 공중 요청은 기존대로 거부한다.
+6. A/B의 Z≈-1.5, B/C의 Z≈1.5 겹침에서 반복 전환해 대표 발판과 목표 접촉을 비교할 수 있다. 다른 원본 깊이로 가려면 그때의 2D 대표 발판이 선택되어야 한다.
+
+3D 거리는 Coordinator Inspector, 2D Size와 양축 DeadZone/Damping은 Side Camera의 Lens/Position Composer Inspector에서 조절한다. 커서 잠금과 휠 줌 입력, 카메라 충돌/가림 회피, 낙하 선행 추적, UI/효과음 및 스테이지 제작은 이번 범위에 넣지 않았다. 카메라가 지형을 통과하거나 가려지는 극단적인 시점은 남아 있다.
+
+### 기존 테스트 준비와 검증
+
+개발 씬이 3D 시작이므로 기존 Scene/경계 fixture는 실제 물리 전환으로 2D 초기 조건을 만든다. 이 독립 물리 fixture에서는 Camera Coordinator/Brain을 비활성화해 기존 축 정책을 유지하고, 수동 PhysicsScene은 렌더 프레임이 없으므로 Interpolation=None으로 관측한다. 실제 Camera 통합 fixture는 기본 Interpolate와 카메라/속도 연결을 모두 켠 저장 씬으로 검증한다.
+
+기존 요청/접촉/복구 기대값은 유지했다. 공중 거부의 ID 검사는 시작 ID=0 대신 준비 전환 후의 ID와 같아야 한다는 형태로 바꿔 여전히 **새 요청 ID가 발급되지 않음**을 검증한다. 실제 E키 정지 경계 준비는 입력 해제 지연과 감속 거리를 고려해 일찍 감속하며 B/C의 원본 선택 및 전환 후 대표 변경 검사는 그대로 유지한다. 초기 준비 실패 기록도 `Logs/Task017/BoundaryInitialResults.json`에 남겼다.
+
+기존 진단과 목표 접촉 trace의 출력 경로만 `Logs/Task017/PhysicsRegressionTraces`, `TargetContactRegressionTraces`로 분리해 이전 Task 016-B 증거를 덮어쓰지 않는다. 신규 카메라 프레임은 `CameraTraces`에 저장한다. Runtime 로깅이나 검사 코드를 심지 않았다.
+
+Task017 Category 관련 실행은 **44/44 통과**다. EditMode의 DimensionCameraMathTests 22개, 실제 Cinemachine/입력/시점/데드존/중단 Blend/실패 및 비활성화 PlayMode 11개, 실제 물리 속도 커밋/깊이 확인/복구 PlayMode 11개다. [FocusedResultsLatest.json](../Logs/Task017/FocusedResultsLatest.json)에 저장했다. 카메라와 새 속도 정책을 모두 켠 A/B 및 B/C 경계에서 대표 A/B로 변경되어도 목표 B/C 실제 접촉과 성공을 확인했다. 같은 활성 구성의 점프, 카메라 추적, 공중 E 거부 및 착지도 검증했다.
+
+Warp와 Lens 보정 후 기본 A의 3D→2D Blend **147프레임**에서 피사체 중심 Viewport X/Y는 약 0.5를 유지했고, 관측한 프레임 간 피사체 높이 변화의 최댓값은 약 **1.24%**였다. 단순 Priority 확인으로 끝내지 않고 실제 Main Camera의 위치, 회전, Lens, Blend, 화면 안의 피사체 위치와 크기를 읽었다. [BlendMeasurement.json](../Logs/Task017/BlendMeasurement.json)과 `CameraTraces/`가 근거이며 모든 사용자 튜닝/프레임 조건에 일반화하지 않는다. 실행 중 Inspector에서 Blend=0.55초 및 거리 상한=10m를 지정했을 때 실제 다음 Blend의 Duration과 Composer 거리에 반영되는 것도 확인했다.
+
+최종 전체 실행은 **709/709 통과**, 실패/건너뜀/불확정 0개, 82.60초다. 실행 ID `d85e737574714d3489086f05b39ec2ec`, [FullCompleteResults.json](../Logs/Task017/FullCompleteResults.json)에 전체 EditMode/PlayMode 결과를 보존했다. Task 016-B 저장 목록과 fullName을 대조해 **기존 665/665, 신규 44/44**, 기존 누락 0개를 확인했다. [RegressionComparison.json](../Logs/Task017/RegressionComparison.json)을 참고한다.
+
+### 최종 감사와 지원 범위
+
+별도 실제 PlayMode에서도 저장 씬의 3D 착지 → 2D 물리 성공/실제 Blend/정확한 측면 → 3D 물리 성공/실제 Blend/복귀를 확인했다. 조회 동안 559프레임이 진행했고 0.15초 쿨다운과 0.35초 Blend를 유지했다. 2D 완료 시 실제 Main Camera right≈+Z, up=+Y, X≈7, Orthographic=true였으며 3D 복귀 시 Perspective로 돌아왔다. [LiveVerification.json](../Logs/Task017/LiveVerification.json)은 자동화된 실행 중 상태 조회다. Keyboard/Mouse를 Input System에 전달한 PlayMode 테스트 및 CLI 조회를 **사람의 하드웨어 직접 플레이 검증으로 표현하지 않는다.**
+
+| 생성/수정 | 파일과 범위 |
+| --- | --- |
+| 신규 Runtime | `Camera/DimensionCameraCoordinator.cs`, `Camera/DimensionCameraMath.cs`, `Dimension/DimensionTransitionVelocity.cs` |
+| Runtime 수정 | `DimensionPhysicsTransition.cs`의 선택적 속도 정책/커밋 적용, `InputReader.cs`의 Look 수명, `PlayerMotor.cs`의 최대 속도 조회 및 Inspector 설명 |
+| 참조 및 씬 | Runtime/PlayMode asmdef의 Unity.Cinemachine 참조, `Prototype_DimensionTransition.unity`의 3D 시작과 카메라 구성 |
+| 신규 테스트 | `DimensionCameraMathTests`, `DimensionCameraSceneTests`, `DimensionVelocityTransitionTests` 및 meta |
+| 기존 테스트 준비/출력 | `DimensionBoundaryTransitionDiagnosticsTests`, `DimensionPhysicsSceneTests`, `DimensionTargetContactTests` |
+| 문서 | 이 문서와 PlayerMotor.md, 기존 이력 보존 |
+
+`ValidateCompletion`과 `MatchesTarget` 블록을 시작 코드와 대조해 동일함을 확인했다. GroundDetector, SupportSurfaceSelector/Footprint, PositionCalculator/Placement, TransitionSession/Controller, ProjectionContactFilter, 중첩 예외 규칙, PlayerMotorMath와 원래 두 Prototype 씬은 시작 해시와 동일하다. 기존 이동/점프/유예/버퍼 수치도 모두 같고 Packages, 입력 자산 및 ProjectSettings 변경은 0개다. [ProtectedContractsAudit.json](../Logs/Task017/ProtectedContractsAudit.json), [MotorTuningAudit.json](../Logs/Task017/MotorTuningAudit.json), [ChangeAudit.json](../Logs/Task017/ChangeAudit.json)에 저장했다. 원본 프로젝트는 변경하지 않았다.
+
+최종 Console은 **오류 0개, 경고 0개, compilationFailed=false**다. Console을 수동으로 비우지 않았다. 최종 Editor는 PlayMode 정지, sceneDirty=false, autoTick=false, runInBackground=false로 복원했고 스폰은 `(-5,2.5,-2.25)`이다. 출력 Camera/Brain/Coordinator 각 1개, CinemachineCamera 2개이며 활성 요청, 소유 중첩 예외 및 생성 ProjectionColliderLink 잔존은 0개다. [FinalResources.json](../Logs/Task017/FinalResources.json), [EditorFinal.json](../Logs/Task017/EditorFinal.json), [ConsoleFinalStatus.json](../Logs/Task017/ConsoleFinalStatus.json)을 참고한다.
+
+소스/문서 공백 검사는 통과했고 Unity가 저장한 빈 `m_Name:` 필드의 뒤 공백만 씬 직렬화 형식으로 허용했다. 씬 YAML은 직접 편집하지 않고 Editor API로 작성/저장했다. [DiffChecks.json](../Logs/Task017/DiffChecks.json)이 근거다. 브랜치 `feature/dimension-controller`와 시작 HEAD `13b03029955fde03952a78052763fa210ec40d20`를 유지했고 Git 기록 변경은 수행하지 않았다. 복원용 시작 파일은 Git 제외 `Logs/Task017/Before/`에 있다.
+
+현재 Unity/Windows 및 지원하는 정적 Box 범위에서 **Task 017 완료, Task 018 진행 가능**이다. 실제 빌드/다른 플랫폼, 장시간 및 모든 Domain/Scene Reload 조합, 사람의 직접 조작에 따른 시점 감각은 미검증이다. 지형 가림/카메라 충돌, 낙하 선행 추적, 커서 잠금/휠 줌, UI/효과음과 스테이지 제작은 미구현 범위다. Inspector의 극단적인 시점/튜닝과 복잡한 지형에서 구도를 보장하지 않는다. Logs는 로컬 증거이므로 공유할 때 별도로 보존해야 한다.
+
+## Task 017-A — 실제 카메라 Blend 기반 요청 제한
+
+### 기존 구조와 변경 정책
+
+이 절이 현재 개발 씬의 정책이다. Task 017에서는 물리 트랜잭션 성공 시 Session이 `CurrentDimension`을 확정하고 그 시점부터 0.15초를 기다렸다. Coordinator는 이후 Update에서 Camera Priority를 바꾸고 Brain은 LateUpdate에서 기본 0.35초 Blend를 시작했다. 두 시간은 독립적이므로 기존 테스트는 Blend 도중 반대 요청으로 Blend를 중단하는 동작을 기대했다.
+
+이제 `DimensionCameraCoordinator`가 `IDimensionTransitionRequestGate`로 읽기 전용 제한 상태를 제공한다. `DimensionController`가 기존 Session에 이를 연결하며 차원 소유권과 `Ready / Transitioning / Cooldown` 구조는 유지한다. 별도의 차원 상태 기계와 입력 대기열은 추가하지 않았다.
+
+| 조건 | 기존 요청 제한 결과 |
+| --- | --- |
+| 물리 적용, 실제 접촉 확인 또는 롤백 진행 중 | `AlreadyTransitioning` |
+| 성공 확정 후 Camera Priority가 아직 이전 차원인 구간 | `Cooldown` |
+| Priority 변경 후 해당 Brain의 첫 갱신 전 | `Cooldown` |
+| 실제 `brain.IsBlending == true` | `Cooldown` |
+| Brain이 Blend 완료 또는 Cut을 평가한 직후 | 추가 고정 대기 없이 기존 접지/원본 조건 검사 |
+| 실패/취소 후 복구 완료, 카메라 Blend 없음 | 추가 고정 대기 없음. 실제 접지 복구는 여전히 필요 |
+| Coordinator, Brain, 출력 Camera 또는 목표 CinemachineCamera 비활성 | 카메라 Gate 해제. 물리 진행 및 접지 조건은 유지 |
+| 목표 Camera의 Brain Channel 불일치 또는 Coordinator 제거 | 사용할 수 없는 카메라로 입력을 영구 차단하지 않음 |
+
+Gate가 한 번 연결된 Controller는 Coordinator가 비활성화되거나 제거되어도 과거 0.15초 타이머를 다시 적용하지 않는다. 카메라 Gate를 전혀 연결하지 않은 독립 Controller/기존 수동 실행 주체는 이전 `CooldownSeconds` 계약을 유지한다. Inspector Tooltip에 이 구분을 표시했다. 개발 씬의 카메라 연결 환경에서는 `CooldownSeconds`를 10초로 설정해도 실제 Blend 종료 뒤 즉시 요청 가능하다.
+
+### 실제 완료 감지와 수명
+
+완료 여부의 기준은 Cinemachine의 `IsBlending`이다. 설정된 Blend 길이를 복사한 타이머나 `WaitForSeconds(blendSeconds)`는 사용하지 않는다. Inspector의 0초 Cut, 0.05초 및 0.55초 설정은 Brain의 실제 Duration/진행 상태로 검증한다. 진행 중 Inspector 값을 바꿔도 이미 생성된 Blend의 수명은 Cinemachine이 결정한다.
+
+물리 성공은 FixedUpdate에서, Priority 변경은 Coordinator Update에서, Blend 선택은 Brain LateUpdate에서 일어난다. 그 사이의 공백은 목표 Camera와 `SelectedCamera`의 차이 및 `awaitingBrainUpdate` 한 개의 관측 플래그로 막는다. Priority를 설정한 뒤 **해당 Brain**의 `CinemachineCore.CameraUpdatedEvent`가 도착하면 플래그를 해제하고, 이후 실제 Blend 상태만 읽는다. 다른 Brain의 이벤트로 해제하지 않는다. 이 플래그는 차원이나 전환 결과를 소유하지 않는다.
+
+OnDisable에서 이벤트 구독을 해제하고 대기 플래그를 정리한다. 비활성/제거된 Unity 객체와 비활성 출력 Camera, 목표 Camera 및 Channel을 조회해 사용 불가능한 카메라가 잠금을 유지하지 않도록 한다. 재활성화하면 기존 현재 차원에 대한 Camera 동기화와 실제 Brain 갱신을 다시 관측한다. Blend 강제 완료(`ActiveBlend = null`) 및 `ResetState()`는 root frame을 바꾸므로, 설치된 Cinemachine에서는 다음 Brain 평가 후 `IsBlending`에 반영된다. 그 전까지 실제 Blend가 남아 있는 동안은 제한을 유지한다.
+
+`InputReader`는 변경하지 않았다. 기존 performed/canceled 및 `dimensionToggleHeld`가 누름 하나를 한 번만 전달한다. 물리 진행 또는 Blend 중 거부된 입력을 보관하거나 제한 해제 때 다시 제출하지 않는다. `TransitionState`, `CanToggle`, `EvaluateTransition`은 조회 순간의 카메라 상태를 읽으므로 Blend 종료 후 Controller Update를 한 번 더 기다릴 필요가 없다.
+
+### Projection 시각적 불연속 진단
+
+저장 씬에서 실제 Input System 및 물리 시뮬레이션을 실행하고 Brain이 출력 Camera 상태를 적용한 직후의 위치/회전, 투영 행렬, Viewport, Rigidbody와 렌더 Transform, Renderer enabled/active, 생성 Projection의 Collider/Renderer를 기록했다. 테스트는 3D 카메라 yaw를 기본 -90도에서 -72도로 회전한 뒤 원본 A에서 왕복한다. 사람의 하드웨어 직접 플레이나 픽셀/가림 판정은 아니며, 화면상 위치와 크기는 `WorldToViewportPoint`로 계산한 투영값이다.
+
+| 구분 | 확인한 사실과 해석 |
+| --- | --- |
+| 플레이어 깊이 순간 이동 | 물리 적용 단계에서 Rigidbody와 렌더 Transform X가 -5→0으로 바뀌지만 차원은 아직 3D, 카메라는 이전 추적 위치다. 성공 확정 전 Brain 프레임에서도 이 조합을 확인했다. 반대 방향은 0→-5이며 기존 Orthographic 시점에서는 화면 중심 변화가 작다 |
+| 성공 확정 시 기존 Warp | Coordinator가 성공한 차원을 보고 기존 outgoing shot에 X 이동을 반영한다. Camera 위치의 약 5m 이동은 연속적인 Pose Blend와 별개의 기존 처리이며 고정된 배경의 상대 구도에는 영향을 줄 수 있다 |
+| 원본/투영 지형 표현 | 원본 A/B/C Renderer의 위치와 enabled/active는 유지된다. 생성된 Projection 3개에는 Renderer가 없고 BoxCollider 및 매핑만 있다. 지형 Renderer를 3D에서 2D 표현으로 켜고 끄는 동작은 관측되지 않았다 |
+| Perspective/Orthographic | Blend weight 약 0.5에서 `orthographic` 및 투영 행렬의 m32/m33이 (-1,0)↔(0,1)로 바뀐다. 플레이어 깊이에 맞춘 기존 Lens 보정이 서로 다른 깊이의 모든 지형까지 연속으로 만들지는 못한다. 원본 지형의 투영 위치와 크기 변화는 실제 수치로 확인했다 |
+| 카메라 위치/회전 Blend | 렌즈 모드 변경 전후에도 카메라 Pose는 작은 단계로 이동/회전했다. 따라서 해당 프레임의 지형 크기 변화를 Pose Blend 중단으로 설명할 근거는 없다. 성공 확정 시 Warp의 별도 이동은 위 항목과 구분한다 |
+| Renderer 표시 상태 | 기록 전체에서 enabled/active 변경 0회. 가림, 잘림 및 사람이 느끼는 어색함의 정도는 별도의 렌더/직접 플레이 검증이 필요하다 |
+
+원시 기록은 `Logs/Task017A/CameraTraces/ProjectionTraceSeparatesPhysicsPoseLensAndRendererChanges.json`, 요약은 [ProjectionMeasurement.json](../Logs/Task017A/ProjectionMeasurement.json)이다. `MeasureProjection.ps1`로 다시 계산할 수 있다. 위 원인의 상태/투영 변화는 측정했지만, 모든 시점/깊이/프레임 조건의 시각적 품질로 일반화하지 않는다.
+
+### 후속 연출 개선안 비교 — 이번에는 구현하지 않음
+
+| 방향 | 기대 효과 | 남는 문제 및 비용 |
+| --- | --- | --- |
+| 최소 변경: 기존 outgoing shot의 깊이 보정을 물리 적용 시점과 동기화하고 롤백 때 카메라/추적 Transform도 복원 | 미확정 물리 단계에서 플레이어만 먼저 화면 밖으로 이동하는 구간 완화 | 성공 전에 표시 상태도 임시 변경되므로 취소 복원이 필요. 고정 배경의 깊이 변화와 렌즈 모드 불연속은 남음 |
+| 플레이어 표시를 물리 본체와 분리해 성공 확정까지 이전 표시 위치 유지 | 물리 접촉 검증/롤백을 그대로 두고 임시 깊이 이동 노출 방지 | 렌더 proxy와 표시 트랜잭션이 필요하며 지형의 투영 모드 변화는 별도 처리 필요 |
+| 별도 연출: 짧은 화면 전환 효과 또는 두 투영의 RenderTexture 합성 | 깊이 이동, 배경 구도 및 투영 모드 변경을 함께 감추거나 의도적인 차원 연출로 표현 | UI/합성, 추가 렌더 비용과 수명/취소 설계 필요. 단순히 Blend 시간을 늘리는 것만으로 투영 모드 불연속은 제거되지 않음 |
+
+우선 미확정 깊이 이동을 카메라 표시와 동기화하는 작은 후속 작업을 권장한다. 투영 모드 변경까지 부드럽게 만들려면 별도의 표시/합성 연출 작업으로 분리한다. 어느 안도 PlayerMotor 수치, GroundDetector 기준, 원본 깊이/위치 정렬이나 Projection 충돌/매핑 규칙을 바꿀 필요는 없다. 이번 작업은 기존 Warp, Lens 보정, Renderer, 씬 자산 및 카메라 시각 연출을 변경하지 않았다.
+
+### 변경 파일과 검증 범위
+
+| 파일 | 변경 |
+| --- | --- |
+| `Scripts/Dimension/DimensionTransition.cs` | 읽기 전용 요청 Gate 계약 추가 |
+| `Scripts/Dimension/DimensionController.cs` | 카메라 Gate 연결 및 비활성/제거 객체 조회 |
+| `Scripts/Dimension/DimensionTransitionSession.cs` | 기존 Cooldown 구조에서 카메라 Gate로 타이머 대체, 독립 실행 계약 유지 |
+| `Scripts/Camera/DimensionCameraCoordinator.cs` | 실제 Blend 및 첫 Brain 갱신 관측, 수명 정리 |
+| `Tests/EditMode/DimensionControllerTests.cs` | 타이머 대체, 즉시 해제, Cut/실패/취소 검증 추가 |
+| `Tests/PlayMode/DimensionCameraSceneTests.cs` | 실제 E 입력/Blend/중단/비활성/재초기화/Projection 진단 추가 |
+| `Tests/PlayMode/DimensionPhysicsSceneTests.cs` | 비활성 카메라 환경의 즉시 재요청 정책 및 held 입력 검증 |
+| `Tests/PlayMode/DimensionBoundaryTransitionDiagnosticsTests.cs`, `DimensionTargetContactTests.cs` | 기존 검증은 유지하고 이번 trace 출력 경로로 분리 |
+| `Docs/DimensionController.md` | 현행 정책, 진단 근거와 후속 개선안 기록 |
+
+위 Scripts/Tests 경로는 `Assets/_DimensionTraveler/` 기준이다. 기존 `OppositeRequestsInterruptBlendAfterTheUnchangedCooldown`은 새 요구사항과 반대이므로 `OppositeRequestsStayBlockedUntilEachRealBlendEnds`로 바꾸고 실제 Blend 전 구간 거부와 종료 직후 허용을 확인한다. 저장 씬에서 카메라를 끈 기존 입력 테스트도 과거 0.03초 대기 대신 즉시 재요청을 기대한다. 다른 물리/위치/접촉 기대값은 유지했다. 실패/취소 재시도는 고정 시간 대신 실제 접지 후보 복구를 기다린다. 기존 테스트를 삭제하거나 건너뛰지 않았다.
+
+설치된 `CinemachineBrain.md`, Brain/BlendManager/LensSettings 소스와 Pipeline의 `scripts.md`, `build-and-compilation.md`, `editor-lifecycle-and-observability.md`, `runtime.md`를 기준으로 실행/관측했다. 테스트 결과, Console, 변경 파일 및 보호 대상 해시는 `Logs/Task017A/`에 보관한다. Git 명령은 실행하지 않는다.
+
+### 최종 결과
+
+전체 EditMode/PlayMode 실행은 **728/728 통과**, 실패/건너뜀/불확정 0개, 104.86초다. 실행 ID는 `3ff3450053b745b79392ed0ef8b3cc18`이며 [FullResults.json](../Logs/Task017A/FullResults.json)에 저장했다. 이전 709개 fullName 목록과 위 한 건의 이름 변경을 대조해 **기존 709/709, 신규 19/19**, 누락 0개를 확인했다. 신규는 Session EditMode 4개, 실제 씬 PlayMode 15개다. 경계 진단 34개와 목표 접촉 28개도 전부 통과했다. [RegressionComparison.json](../Logs/Task017A/RegressionComparison.json)을 참고한다.
+
+양방향 실제 E 입력 거부, 첫 Brain 평가 이전의 두 공백, Blend=0/0.05/0.55초, 종료 직후 재요청, 물리 진행/Blend 중 누른 키 유지, 실패/취소 복구, Coordinator/Brain/목표/출력 Camera 비활성, 강제 Blend 완료, Brain Reset/재활성화 및 Coordinator 제거를 검증했다. 최초 집중 실행의 중단/Reset 검증 두 건은 Brain setter를 호출한 즉시 live blend가 바뀐다고 가정해 실패했으며, 설치 소스와 관측에 따라 **실제 다음 Brain 평가**를 확인하도록 수정했다. 최초 전체 실행의 실패 두 건은 비활성 카메라의 과거 타이머 기대 및 복구 후 접촉 재수집 시점이었다. 초기 실패 결과도 `FocusedResults1.json`, `FullResults1.json`에 보존했다. Runtime 접지 판정이나 실패를 성공으로 바꾸지 않았다.
+
+최종 Projection 진단은 Brain 출력 적용 직후 **261프레임**, 전체 관측 512개다. 3D→2D 미확정 깊이 이동 때 플레이어 중심 Viewport는 약 (0.50,0.50)→(0.837,-0.070), 높이는 약 131% 증가했다. 성공 확정 전의 실제 렌더 Transform을 기준으로 계산한 값이다. 렌즈 모드 전환은 각각 Blend 약 0.176/0.175초, weight 약 0.506/0.501에서 관측했다. 두 모드 변경 프레임의 플레이어 높이 변화는 약 2.41%/2.47%이며, 지형의 서로 다른 깊이는 더 큰 크기/위치 변화를 보였다. 예를 들어 3D→2D에서 원본 B 높이는 Viewport 약 0.320→0.135다. 모드 변경 전후 Pose 이동은 약 0.036/0.039m, 회전 약 0.30/0.33도로 작았고, 성공 확정 Warp의 약 5m 이동과는 별개다. Renderer 표시 상태 변경은 0회다. 이 수치는 해당 yaw/원본/프레임 조건의 관측이며 일반적인 시각 품질 기준이나 픽셀 기반 가림 판정이 아니다.
+
+자동 테스트 밖에서도 저장 씬을 PlayMode로 실행해 **205프레임 진행**, 3D 착지→2D 실제 Blend→3D 실제 Blend→복귀, 두 Blend 중 거부 및 종료 직후 Gate 해제를 조회했다. [LiveVerification.json](../Logs/Task017A/LiveVerification.json)에 저장했다. 실제 하드웨어를 사람이 조작한 검증은 수행하지 않았다.
+
+시작 파일 해시와 비교해 보호 대상 89개 변경 0개다. Motor/접지/Support 선택/PhysicsTransition/위치 배치/Projection/입력/씬/Packages/ProjectSettings는 유지했다. 카메라의 기존 UpdateOrientation, ApplyLook, RefreshActiveTarget, LateUpdate, ReinterpretVelocity 및 Update 본문은 동일하고, SynchronizeCamera에는 표시 변경 없이 Brain 관측 플래그만 추가했다. 변경은 Runtime 4개, 테스트 5개, 문서 1개이며 뒤 공백 검사 0건이다. [ChangeAudit.json](../Logs/Task017A/ChangeAudit.json)을 참고한다. 변경 전 기록과 복원용 파일은 `Logs/Task017A/Before/` 및 `BeforeManifest.json`에 보관했다.
+
+최종 Unity Console은 **오류 0개, 경고 0개, compilationFailed=false**이며 Console을 비우지 않았다. [ConsoleFinalStatus.json](../Logs/Task017A/ConsoleFinalStatus.json), [ConsoleSinceStart.json](../Logs/Task017A/ConsoleSinceStart.json)에 저장했다. 최종 Editor는 PlayMode 정지, sceneDirty=false, autoTick=false, runInBackground=false로 시작 상태에 복원했다. 출력 Camera/Brain/Coordinator 각 1개, 활성 요청/소유 예외/생성 Projection 잔존은 0개다. [FinalResources.json](../Logs/Task017A/FinalResources.json), [EditorFinal.json](../Logs/Task017A/EditorFinal.json)을 참고한다. Git 명령 및 브랜치 변경/커밋/Push/병합은 수행하지 않았다.
+
+검증한 Unity/Windows 및 현재 정적 Box 개발 씬 범위에서 **Task 017-A 완료, Task 018 진행 가능**이다. 확인한 시각 불연속은 이번에 변경하지 않았으며 위 별도 연출 개선 과제로 남긴다. 다른 플랫폼/빌드, 모든 Reload 조합, 임의의 카메라 스케줄러와 장시간 실행 및 사람의 시각 품질 평가는 검증 범위 밖이다.
