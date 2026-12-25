@@ -1,6 +1,6 @@
 # Dimension Controller — 차원 상태 및 전환 요청 관리
 
-Task 014부터의 구현 기록이다. Task 014 단계에서 실행 성공은 **테스트 실행 주체의 완료 확인**이며, 뒤의 Task 015~017에서 실제 위치, 물리, 카메라를 연결했다. 현재 카메라 연결 환경의 요청 제한은 아래 **Task 017-A**를 따른다. 과거의 고정 쿨다운 및 Blend 중 재전환 허용 설명은 해당 단계의 기록이다.
+Task 014부터의 구현 기록이다. Task 014 단계에서 실행 성공은 **테스트 실행 주체의 완료 확인**이며, 뒤의 Task 015~017에서 실제 위치, 물리, 카메라를 연결했다. 현재 카메라 연결 환경의 요청 제한은 **Task 017-A**, 전체 구성과 최종 통합 검증 및 완료 판단은 문서 끝의 **Task 018**을 따른다. 과거의 고정 쿨다운 및 Blend 중 재전환 허용 설명은 해당 단계의 기록이다.
 
 ## 상태와 소유권
 
@@ -782,3 +782,149 @@ OnDisable에서 이벤트 구독을 해제하고 대기 플래그를 정리한�
 최종 Unity Console은 **오류 0개, 경고 0개, compilationFailed=false**이며 Console을 비우지 않았다. [ConsoleFinalStatus.json](../Logs/Task017A/ConsoleFinalStatus.json), [ConsoleSinceStart.json](../Logs/Task017A/ConsoleSinceStart.json)에 저장했다. 최종 Editor는 PlayMode 정지, sceneDirty=false, autoTick=false, runInBackground=false로 시작 상태에 복원했다. 출력 Camera/Brain/Coordinator 각 1개, 활성 요청/소유 예외/생성 Projection 잔존은 0개다. [FinalResources.json](../Logs/Task017A/FinalResources.json), [EditorFinal.json](../Logs/Task017A/EditorFinal.json)을 참고한다. Git 명령 및 브랜치 변경/커밋/Push/병합은 수행하지 않았다.
 
 검증한 Unity/Windows 및 현재 정적 Box 개발 씬 범위에서 **Task 017-A 완료, Task 018 진행 가능**이다. 확인한 시각 불연속은 이번에 변경하지 않았으며 위 별도 연출 개선 과제로 남긴다. 다른 플랫폼/빌드, 모든 Reload 조합, 임의의 카메라 스케줄러와 장시간 실행 및 사람의 시각 품질 평가는 검증 범위 밖이다.
+
+## Task 018 — Dimension Controller 최종 통합 검증
+
+### 결과와 변경 범위
+
+기존 기능의 최종 검증 작업이다. **전체 728/728 통과**, 신규 테스트 0개, 삭제/건너뜀/기대값 변경 0개다. Runtime, 테스트, 씬, 입력 자산과 튜닝은 변경하지 않았다. 변경한 기술 문서는 이 파일 하나이며 이전 이력을 유지한다. 별도 자동 입력 검증에서도 새 게임플레이 결함을 재현하지 않아 Runtime 수정과 재현 테스트를 추가하지 않았다.
+
+시작 시 Task 017-A 검증 당시의 파일 해시와 현재 **224개 파일이 모두 같음**을 확인했다. [SourceContinuityAudit.json](../Logs/Task018/SourceContinuityAudit.json)에 근거를 남겼다. 네 문서 PlayerMotor/GroundDetector/WorldProjection/DimensionController와 실제 소스를 대조하고, 이미 검증한 개별 설정과 수학/접촉 사례는 기존 결과를 재사용했다. 우선 기존 활성 카메라 경계 통합 테스트 1개를 실행한 뒤, 부족한 반복 수명과 실제 조작 흐름만 자동 입력으로 확인했다. 최종 전체 EditMode/PlayMode 실행은 **1회**다.
+
+### 시스템 전체 구성과 상태 소유권
+
+| 구성 | 소유 상태와 책임 |
+| --- | --- |
+| DimensionController / 내부 DimensionTransitionSession | 현재 차원의 유일한 소유자. 요청 ID, 승인/거부, Transitioning/Cooldown 및 성공/실패/취소 결과 관리 |
+| InputReader | 독립 복제 액션의 이동/Look/점프 입력과 E 누름 경계 수집. 거부된 E를 저장하거나 재실행하지 않음 |
+| GroundDetector / SupportSurface | 실제 접촉, 현재 대표 지지와 원본 메타데이터 관측. 코요테 기회나 Probe를 실제 접지로 사용하지 않음 |
+| DimensionPositionCalculator / Placement | 현재 매핑과 명시 깊이, 목표 지지/중첩 계획 계산. Rigidbody 깊이 배치와 스냅샷 복원 |
+| DimensionPhysicsTransition | 물리 전환 실행, Collider 필터/접촉 보정 등록/이동 모드 변경과 실제 목표 접촉 검증. 성공 커밋 전 논리 차원은 변경하지 않음 |
+| DimensionOverlapExceptions | 실제 침투 Collider 쌍만 임시 무시. 요청별 소유권과 완전 이탈/복구 관리 |
+| WorldProjectionGenerator / ProjectionContactFilter | 원본별 투영 Box와 현재 매핑, 등록된 플레이어의 확정된 내부 상단 경계 법선 보정. 차원 상태를 소유하지 않음 |
+| PlayerMotor / DimensionTransitionVelocity | 기존 이동/점프와 물리 Y 속도 보존. 목표 기준의 수평 속도 변환을 물리 성공 커밋에서 한 번 적용 |
+| DimensionCameraCoordinator / Cinemachine Brain | 확정된 차원의 카메라/안정된 이동 기준 연동, 실제 Blend 관측 Gate 제공. 별도의 차원 상태 기계 없음 |
+
+표현은 나뉘어 있어도 상태 소유권을 복제하지 않는다. **Transitioning 동안의 임시 물리 모드와 아직 확정되지 않은 논리 차원은 의도된 트랜잭션 단계**다. 이 구간을 정상 완료 상태로 평가하지 않는다. 커밋 이후에는 논리 차원, 물리 필터와 X 제약, Motor, GroundGeometry 및 목표 카메라가 일치해야 한다. 출력 카메라의 위치/회전과 투영 방식은 실제 Blend가 끝나야 최종 시점에 도달한다.
+
+### 입력부터 물리와 카메라 완료까지의 순서
+
+1. Input System의 E performed가 `dimensionToggleHeld`를 통해 누름당 한 번 Controller에 전달된다. canceled에서 다음 누름을 허용한다.
+2. Controller가 활성/진행/Gate/목표, 실제 접지, 유효 원본과 명시 깊이, 실행 주체를 검사한다. 거부 시 새 요청 ID를 발급하지 않는다. 승인 시 원본을 캡처하고 Transitioning으로 들어간다.
+3. 물리 단계에서 실행 주체가 현재 원본/투영 매핑과 형상을 재검증하고 목표 위치와 실제 지지 가능한 계획 Collider 집합을 계산한다. 2D는 X=0, 3D는 선택한 원본의 명시 깊이이며 Y/Z는 보존한다.
+4. 이동을 잠시 중단하고 복구 스냅샷과 요청 소유 예외를 준비한다. 선택한 정상 지지를 예외로 만들지 않으며 목표 모드에서 충돌할 실제 침투 쌍만 등록한다.
+5. Rigidbody 위치 배치 후 플레이어별 충돌 필터와 X 제약, Motor 모드, GroundGeometry 및 투영 접촉 보정 등록을 전환한다. 기존 접촉 후보는 초기화하고 다음 실제 물리 시뮬레이션을 기다린다.
+6. PhysX와 기존 ProjectionContactFilter가 접촉을 처리하고 GroundDetector가 실제 접촉 묶음을 갱신한다. 법선 0.65, 상승 속도 0.1, 13개 샘플, 15%포인트 히스테리시스를 유지한다.
+7. 이후 물리 단계에서 실행 ID/원본/매핑/깊이/필터/모드/제약 및 계획한 목표 집합의 실제 지지 접촉을 확인한다. 대표 SupportSurface가 바뀌어도 계획한 목표 실제 접촉이 유효하면 허용한다. 무관한 동일 Identity 접촉이나 샘플 점수만으로 성공시키지 않는다.
+8. 성공 커밋에서 현재 물리 Y를 유지한 수평 속도를 적용하고 이동을 재개한다. Session만 CurrentDimension을 확정한다. 실패/취소는 복구가 끝난 뒤 실행을 종료한다.
+9. Coordinator Update에서 확정된 차원의 Priority와 기존 Warp/Lens/추적 구성을 반영한다. Brain의 첫 평가 전까지 Gate를 유지하고 해당 CameraUpdatedEvent 이후 실제 IsBlending을 관측한다.
+10. Brain LateUpdate의 실제 Blend가 끝나면 추가 고정 대기 없이 다음 **새 E 누름**을 검사한다. 카메라 Gate가 연결된 환경에는 0.15초를 더하지 않는다. Gate를 전혀 연결하지 않은 독립 Controller의 기존 타이머 계약은 유지한다.
+
+### 성공, 정상 거부와 실패 및 복구
+
+성공은 요청 ID와 캡처한 원본/현재 매핑의 유효성, 목표 깊이 오차 0.0001m 이하, 물리 필터/이동/접지 모드와 제약 일치, 실제 접지 및 계획한 목표 집합의 적어도 한 유효 접촉을 모두 요구한다. Task 016-B의 `ValidateCompletion`과 `MatchesTarget`, Task 017-A의 요청 Gate는 변경하지 않았다.
+
+공중/코요테, 진행 중, Blend 중 또는 무효 지지에 대한 **요청 전 거부**는 실행 중 롤백과 다르다. 전자는 기존 차원과 승인 ID를 유지한다. 승인이 난 뒤 위치 계산/목표 접촉/필터/원본 등이 무효화되거나 취소되면 위치/회전, 선속도/각속도, 제약, 필터, Motor 모드, GroundGeometry/생성기, 이번 요청의 새 예외와 접촉 보정 등록을 복원한다. 오래된 완료 통지는 현재 실행을 커밋하거나 쿨다운을 연장하지 않는다.
+
+복구는 과거 접촉을 복제하지 않으므로 Ready 이후에도 실제 접촉이 재수집되기 전에는 새 요청이 NotGrounded일 수 있다. 이는 복구 실패나 카메라 잠금과 구분한다. 외부에서 Rigidbody를 kinematic으로 바꿔 복구할 수 없는 경우에는 복구가 가능해질 때까지 Transitioning/이동 중단을 유지하는 기존 계약이다. Ready나 성공으로 가장하지 않는다.
+
+### 충돌 분리와 쌍별 예외
+
+생성된 투영 Collider 자체를 매 전환마다 파괴하거나 전체 지형 충돌을 끄지 않는다. 플레이어별 필터로 3D 원본과 2D 투영의 충돌을 분리하고 생성기의 충돌 lease와 접촉 보정 등록 수명을 관리한다. RuntimePriority=63 및 이 Unity 버전의 64 경계값 처리도 유지한다.
+
+일시 예외는 Player Collider와 침투 Terrain Collider의 쌍만 소유한다. 목표 지지를 보호하고, 이전부터 외부에서 IgnoreCollision=true였던 쌍은 빌린 상태로 처리한다. 새 요청 취소 때는 그 요청의 새 소유 쌍만 해제하며 이전 성공의 소유권을 잃지 않는다. 실제 완전 이탈은 타이머가 아닌 native pose의 침투 검사로 확인하고 소유한 ignore를 복원한다.
+
+이번 자동 입력에서도 기존 씬의 Overlap C 안에서 A로 복귀해 소유 예외와 native IgnoreCollision=true, 실제 정상 지지의 IgnoreCollision=false를 확인했다. Z 방향 완전 이탈 뒤 소유 쌍 0개와 native ignore=false를 확인했다. 기존 실패/취소/외부 ignore/여러 겹침/비활성화 복구 사례는 기존 테스트와 최종 전체 실행으로 확인했다.
+
+### 실제 검증한 시나리오와 재사용 범위
+
+| 구분 | 이번 실제 실행 및 재사용한 기존 검증 |
+| --- | --- |
+| A 기본 흐름 | 저장 씬 3D 착지, 실제 마우스 Look, E로 2D와 X=0, 이동/점프/착지, B 선택 뒤 X=5 복귀, 목표 카메라 기준 3D 이동 재개를 자동 입력으로 확인 |
+| B 경계 | 기존 `ActiveCameraAndVelocityPolicyPreserveBothBoundaryTransitions` 1개 우선 실행: 1/1, 5.83초. 전체 실행에서 경계 진단 34개와 목표 접촉 28개도 재검증. 정지/이동/반대 입력, 대표 변경과 계획 목표 실제 접촉 규칙 유지 |
+| C 점프/접지 | 실제 저장 씬의 점프 중 E 거부와 착지, 3D 실제 바깥 끝 낙하 및 코요테 기회가 남은 E 거부 확인. 가변 점프/버퍼/유예/접지 선택은 기존 JumpAssist/JumpInput/GroundSupport/PlayerJump/GroundDetector 테스트 재사용 및 전체 실행 |
+| D 카메라/입력 | 자동 입력의 Look, Blend 중 이동 기준과 E 유지, 매 전환 후 모드/카메라 일치, Coordinator/InputReader 재활성화 확인. 데드존, 양방향 Gate, 짧은/긴 Blend 및 중단/Reset/비활성화는 기존 CameraScene/CameraMath 테스트 재사용 및 전체 실행 |
+| E 충돌/복구 | 실제 Overlap C 진입과 이탈/정상 지지 보호 확인. 실패/취소의 위치/속도/필터/모드 복원, 중복 및 오래된 통지는 기존 PhysicsTransition/Rules/Controller/Position/Velocity 테스트 재사용 및 전체 실행 |
+
+정상 무입력 감속, 반대 입력의 감속 후 방향 반전, 실제 접촉 이후 한 번의 속도 재해석과 물리 Y/각속도 보존은 기존 Math/Velocity/CameraScene 테스트에 맡겼다. 설정 조합별 테스트를 늘리지 않았다. 최종 결과별 fullName과 시나리오 연결은 [CoverageMap.json](../Logs/Task018/CoverageMap.json)을 참고한다.
+
+### 반복 안정성 및 자동 입력 결과
+
+Unity Test 개수를 추가하는 대신 `Logs/Task018/VerifyIntegration.cs`를 Assets 밖에서 일회성 실행했다. 가상 Keyboard/Mouse를 실제 Input System에 전달하고 Unity 자동 FixedUpdate/PhysX/Brain 루프를 사용했다. Rigidbody나 지형을 직접 옮겨 전환을 성공시키지 않았다. 마지막 충돌 이탈 경로의 yaw 정렬에는 기존 ApplyLook API를 사용했고, 입력/비활성화 조작은 PlayMode 안의 임시 상태다.
+
+- 전체 **4080프레임**, 승인 전환 **16회 성공**, 예상하지 못한 롤백 0회다. 기본 경로와 Overlap C 경로 외에 B에서 **정지 왕복 6회**를 확인했다.
+- 성공 커밋의 목표 X 오차와 정지 왕복의 원본 깊이/Y/Z 최대 오차는 모두 **측정값 0m**다. 검사 허용치는 기존 깊이 규약과 같은 0.0001m다. 장시간/모든 위치에서 영 오차를 보장한다는 뜻은 아니다.
+- 각 커밋에서 실제 계획 목표 지지 접촉을 확인했고, 정지 왕복의 원본 ID는 B, 명시 깊이는 5였다. 각 정지 왕복 후 소유 예외는 0개였다.
+- Coordinator와 InputReader를 두 번 비활성/재활성화해도 Controller 입력 구독과 Coordinator Brain 구독은 각각 **1→1**, 동일 이벤트의 중복 target은 0개였다. 3D의 GroundDetector ContactEvent는 **1→1**, 원본 모드의 ContactModify/CCD 등록은 **0→0**이었다.
+- 매 전환 후 Motor/접지 모드와 X 제약, 논리 차원 및 카메라를 확인했다. E를 Blend 종료 이후에도 유지한 구간에서 승인 ID가 늘지 않았고 다음 새 누름은 정상 처리됐다. 영구 입력 잠금은 관측하지 않았다.
+- 실제 발판 끝 이탈 후 약 **5.52ms**에서 코요테 점프 기회=true, 실제 접지=false인 상태의 E가 NotGrounded로 거부됐다. 이후 Y≈0.466m까지 정상 낙하하고 현재 지지가 비어 있었다. 점프 중 거부와 함께 이 실행의 정상 공중 거부는 2회다.
+
+최초 계측에서 자유 3D 이동 뒤 X≈5.00995를 그대로 왕복 기준으로 삼아 약 9.95mm 차이를 기록했다. 실제 샘플과 `TryCalculateTargetPosition`을 대조하면 **원본의 명시 깊이 X=5로 복귀하는 정상 동작**이다. 누적 오차의 기준만 명시 깊이와 기존 Y/Z로 바로잡았으며 허용치를 늘리거나 Runtime/기존 테스트 기대값을 바꾸지 않았다. 최초 결과 [LiveIntegrationAttempt1.json](../Logs/Task018/LiveIntegrationAttempt1.json)도 보관했다. 최종 [LiveIntegration.json](../Logs/Task018/LiveIntegration.json)이 자동 입력의 상세 근거다.
+
+### 시각적 불연속과 물리/조작 영향 구분
+
+Task 017-A의 정지 조건 기록과 원시 trace는 재사용했다. 이번에는 3D Look 후 D를 누르며 A에서 2D로 들어가는 동안 **228개 Brain 출력 프레임**을 추가 관측했다. 실제 사람의 플레이, 픽셀/가림 평가 또는 체감 품질 평가가 아니다. 화면 위치/크기는 렌더 Transform의 WorldToViewportPoint 측정이다.
+
+| 항목 | 이번 관측과 판정 |
+| --- | --- |
+| 카메라 위치 | 성공 확정 시 기존 Warp로 최대 프레임 이동 약 **4.975m**. 위치 불연속은 실제 존재하며 고정 배경 구도에 영향을 줄 수 있음 |
+| 카메라 회전 | 이번 관측의 최대 프레임 회전 약 **0.446도**. Lens 모드 변경 프레임은 약 0.357도. 이 조건에서 별도의 급격한 회전 점프를 뒷받침하는 수치는 없음 |
+| 플레이어 화면 크기/중심 | 성공 확정 전 물리 X 이동에서 중심이 약 (0.505,0.500)→(0.846,-0.058), 높이가 약 **129.2% 증가**. 이전 정지 조건 약 131%와 같은 종류의 노출이며 재현 조건에 따라 수치가 다름. 화면 중심 이탈과 시인성 저하 가능성은 남음 |
+| 원근 투영 | 실제 Blend 약 0.177초에서 Perspective→Orthographic, 행렬 m32/m33이 (-1,0)→(0,1). 이번 이동 조건의 해당 프레임 피사체 높이 변화는 약 0.49%였으나 지형 깊이/시점마다 다르며 과거 정지 조건의 약 2.4% 기록과 구분 |
+| 이동 기준 | 새 Look 없이 Blend가 진행되는 구간의 기준 yaw 차이 **0도**, Motor 참조 불일치 **0프레임**. 미확정 깊이 이동 시에도 D 입력에 대해 실제 Z 속도 약 +2.763m/s, X 속도 0으로 2D 이동을 유지. 전체 16회에서 깊이/모드 실패나 예상하지 못한 롤백 없음 |
+
+불연속은 다시 측정했지만 **관측 조건에서 물리 전환 실패나 이동 기준 전환 오류로 이어지는 새 결함은 재현하지 못했다.** 화면 밖 중심을 보며 사람이 방향/속도를 판단하는 데 미치는 영향까지 정상이라고 확정하지 않는다. 이는 아래 직접 플레이의 반응성/시인성 항목으로 남긴다. 이동 기준은 출력 Camera Transform과 분리된 목표 reference라는 기존 설계를 유지한다. 실제 Look 입력으로 의도적으로 yaw를 바꾸는 경우까지 방향이 고정된다는 주장은 아니다.
+
+원본 A/B/C Renderer 위치/표시 상태 유지 및 투영 Collider에 Renderer가 없다는 Task 017-A 진단도 그대로다. 이번 작업은 카메라 Warp, Lens, Renderer, 후처리나 디졸브를 변경하지 않았다. [VisualImpact.json](../Logs/Task018/VisualImpact.json)에 현재 이동 조건의 측정과 원시 프레임 연결을 남겼다.
+
+### 사람이 직접 확인할 절차 — 아직 미실행
+
+아래 항목은 자동화 통과로 대체하지 않는다. `Prototype_DimensionTransition`을 열고 Play하며, Inspector의 Rigidbody 위치와 실제 Game 뷰를 함께 관찰한다. 게임 시간이 정상 진행하고 Game 뷰가 입력을 받고 있는지 먼저 확인한다.
+
+1. 시작 위치 (-5,2.5,-2.25)에서 A 착지를 기다린다. WASD/방향키와 마우스 Look으로 지상 이동, 가감속, 시점 회전 및 3D 방향의 직관성을 확인한다.
+2. 착지한 상태에서 E를 한 번 누른다. X=0, 정확한 측면 Orthographic 시점과 2D A/D의 -Z/+Z 이동을 확인한다. 작은 좌우 이동과 점프에서 수평/수직 데드존과 추적 반응을 체감한다.
+3. Space를 짧게/길게 눌러 점프 차이를 비교하고 공중 E가 거부되는지 본다. 착지 직전 짧은 Space 탭은 버퍼 점프를 한 번만 만들고, 착지 후 새 E는 허용되어야 한다.
+4. 2D에서 B 중심(Z≈0)으로 이동해 정지한 뒤 E로 3D 복귀한다. X≈5와 3D 카메라 기준 이동 재개를 확인한다. 2D에서 C가 선택되는 위치(Z≈3)에서도 3D 복귀 X≈-10을 확인할 수 있다.
+5. A/B(Z≈-1.5)와 B/C(Z≈1.5)에서 양방향으로 걷고 정지/반대 입력을 섞어 E를 누른다. 순간적인 목표 차원 후 되돌아오는 불필요한 롤백, 경계 들뜸 또는 접지 상실이 없어야 한다. 경계의 대표 지지가 바뀌는 것 자체는 실패가 아니다.
+6. 실제 Blend 중 E를 여러 번 누르거나 길게 유지한다. Blend 중 추가 전환이 없고, 완료 뒤에도 유지한 E가 자동 실행되지 않으며 놓았다 새로 누르면 즉시 전환되어야 한다.
+7. 3D 시점을 회전한 뒤 이동하며 전환한다. D/A 관성이 새 입력 때문에 즉시 뒤집히는지, 무입력 감속과 반대 입력이 직관적인지, Blend 중 조작 방향이 출력 카메라 회전에 끌려가는지 체감한다.
+8. 특히 A에서 회전한 3D 시점으로 2D 진입할 때 플레이어 중심 이탈/크기 변화, 약 5m Warp와 배경 이동, 중간 투영 모드 변화를 살핀다. 조작을 놓치거나 목표 발판 판단이 어려운 조건은 yaw, 위치, 입력 방향과 함께 기록한다. 단순 자연스러움과 조작 실패를 구분한다.
+9. 2D의 A에서 Z≈-3.5로 이동한 뒤 3D로 복귀해 기존 Overlap C 내부에서 빠져나온다. 완전 이탈 후 다시 접근하면 정상 벽 충돌이 복구되어야 한다. 정상 지지 발판을 통과하거나 지형 전체 충돌이 사라지면 안 된다.
+10. 3D A에서 +Z 방향 실제 바깥 끝으로 이동해 정상 낙하를 확인한다. 접지가 사라진 직후 E는 거부되어야 한다. 짧은 코요테 점프 기회가 남는 것과 실제 접지를 구분한다. 종료 후 Play를 멈추고 Runtime 상태를 씬 자산으로 저장하지 않는다.
+
+직접 확인할 최종 항목은 **이동 조작감, 전환 반응성, Blend 자연스러움, 원근감, 속도 재해석의 직관성, 경계 시인성과 전환 안정성**이다. 관측한 조건/기대/실제 결과를 남겨야 하며 이 문서는 사람이 수행했다고 주장하지 않는다.
+
+### 지원 범위와 남은 과제
+
+- 현재 Unity 6000.7.0f1 Windows와 저장된 개발 씬, 지원하는 정적 Box/플레이어 형상 및 명시적 원본/매핑 범위에서 확인했다. 일반 Mesh, 이동 발판 속도 전달, 임의 런타임 컴포넌트 교체와 복잡한 동적 지형을 확장 지원하지 않는다.
+- 외부가 소유 기간에 같은 IgnoreCollision bool을 다시 쓰는 경우 소유자 변경을 구분할 수 없다. 삭제된 외부 지형을 복구하거나 물리 시간을 역행하지 않는다. 외부 kinematic 등으로 복구가 불가능한 상태는 외부 조건 해결을 기다리는 계약이다.
+- 다른 플랫폼/빌드와 장시간 스트레스, Dimension Controller의 모든 Domain/Scene Reload 조합은 이번에 재실행하지 않았다. 과거 Task 013의 World Projection Reload 검증을 Dimension Controller 전체의 동일 검증으로 확대 해석하지 않는다.
+- 최우선 후속 연출은 미확정 물리 X 이동과 카메라/플레이어 표시의 동기화다. 기존 Warp를 앞당길 경우 취소 시 카메라 복원도 필요하다. 렌더 proxy로 확정 전 표시를 유지하는 대안도 별도 설계한다.
+- 서로 다른 깊이 전체의 Perspective/Orthographic 변화는 피사체 Lens 보정만으로 연속화되지 않는다. 필요하면 별도 화면 전환/합성으로 다룬다. 이번에는 새로운 연출을 구현하지 않았다.
+
+5-5의 **기술 구현과 자동 통합 검증은 완료 가능**하다. 현재 범위의 기능 결함으로 확정할 새 재현은 없으며, 사람의 조작감/카메라 품질 승인은 위 직접 검증 후 별도로 판단한다. 시각적 불연속이 조작을 방해하는 구체적 사람이 조작한 재현이 확보되면 그 조건에 한정해 최소 수정과 재현 테스트를 추가한다.
+
+### 최종 실행 결과와 완료 기준
+
+최종 전체 실행 ID는 `3fb1095b03c74eab95dd6e26f9566500`, 소요 시간은 **105.76초**, 결과는 **728/728 통과**다. EditMode와 PlayMode를 함께 실행했으며 전체 실행 횟수는 1회다. 실패/건너뜀/불확정 0개, 기존 fullName 누락/추가 0개다. [FullResults.json](../Logs/Task018/FullResults.json), [CoverageMap.json](../Logs/Task018/CoverageMap.json)이 근거다. 기존 경계 34개, 목표 접촉 28개, 카메라 씬 26개와 속도 전환 11개를 포함하며 개별 fixture는 중복 합산하지 않는다.
+
+최종 Console은 **오류 0개, 경고 0개, compilationFailed=false**다. 시작 cursor=0/session=`4b304732d6524b1cb571aaa29b43829c` 이후 기록을 읽었으며 Console을 비우지 않았다. [ConsoleFinalStatus.json](../Logs/Task018/ConsoleFinalStatus.json), [ConsoleSinceStart.json](../Logs/Task018/ConsoleSinceStart.json)을 참고한다.
+
+최종 Editor는 PlayMode 정지, sceneDirty=false, autoTick=false, runInBackground=false로 시작 상태를 복원했다. 출력 Camera/Brain/Coordinator 각 1개와 CinemachineCamera 2개를 유지했고, 활성 전환/소유 예외/생성 Projection 잔존은 0개다. Play 종료 후 프로젝트의 ContactEvent/ContactModify/CCD 및 Coordinator Brain 구독도 모두 0개다. [FinalResources.json](../Logs/Task018/FinalResources.json), [EditorFinal.json](../Logs/Task018/EditorFinal.json)에 기록했다.
+
+Git 없이 시작 해시와 대조해 검사 대상 224개 중 **이 문서 외 223개가 동일**, Runtime/테스트/씬 변경 및 추가/삭제 0개를 확인했다. 기존 문서 본문 이력 보존과 뒤 공백 0건도 검사했다. [ChangeAudit.json](../Logs/Task018/ChangeAudit.json)에 기록했다. 원본 G: 프로젝트와 Git은 작업하지 않았다. 문서 복원 파일은 `Logs/Task018/Before/DimensionController.md`다.
+
+검증 스크립트와 결과는 Assets 밖의 로컬 `Logs/Task018/`에 남겼다. 기존 테스트 출력 경로는 바꾸지 않았고, 덮어쓰기 전 Task 017-A trace는 `PreviousTask017A/`, 이번 전체 실행 trace는 `FinalSuiteTraces/`에 따로 보존했다. 이 로컬 증거를 공유할 때는 별도로 보존해야 한다. 실행/관측은 설치된 Pipeline의 `scripts.md`, `build-and-compilation.md`, `editor-lifecycle-and-observability.md`, `runtime.md` 및 기존 Cinemachine Brain 연동 계약을 따랐다.
+
+- [x] 기본 양방향 전환과 원본 깊이 정렬
+- [x] A/B 및 B/C의 불필요한 경계 롤백 없음과 계획 목표 실제 접촉 유지
+- [x] 실제 접지/점프/착지/공중 및 코요테 전환 제한, 버퍼/가변 점프 유지
+- [x] 실제 카메라 Blend와 새 입력 제한, 이동 방향과 속도 재해석
+- [x] 원본/투영 충돌 분리, 중첩 쌍별 예외 및 실패/취소 복구
+- [x] 반복 전환의 상태 일관성과 이벤트/예외/잠금 잔존 없음
+- [x] 기존 728개 보존 및 전체 1회 통과, 신규 테스트 0개
+- [x] 새 기능 결함 미재현과 알려진 시각 제약 및 후속 개선안 기록
+- [x] Unity Console 오류/경고 0개와 Editor 설정 복원
+- [x] 기술 문서 갱신 및 사람이 직접 수행할 절차 정리
+
+위 체크는 기술 검증과 절차 정리의 완료를 뜻하며, 아직 하지 않은 사람의 체감 품질 평가를 통과 처리한 것은 아니다.
