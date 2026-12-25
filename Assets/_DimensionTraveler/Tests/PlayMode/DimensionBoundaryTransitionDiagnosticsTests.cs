@@ -2,7 +2,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using DimensionTraveler.Dimension;
@@ -343,6 +342,16 @@ namespace DimensionTraveler.Tests
             var support = state.SupportSurface;
             var active = controller.ActiveTransition;
             var plan = executor.HasAppliedPhysics ? executor.CurrentPlan : preview;
+            if (!TestEvidence.Enabled)
+            {
+                // These phase observations are assertions, not optional diagnostic output.
+                frames.Add(new Frame { stage = stage, applied = executor.HasAppliedPhysics,
+                    grounded = state.IsGrounded, supportId = support.Id,
+                    validation = active.HasValue ? executor.ValidateCompletion(active.Value).ToString() : "NoActiveRequest",
+                    hasPlannedTargetContact = plan.TargetSupports != null
+                        && plan.TargetSupports.Any(t => ground.HasCurrentSupportContact(t.Collider)) });
+                return;
+            }
             var candidates = ((IEnumerable<SupportSurface>)Read(ground, "candidates")).ToArray();
             var pairs = new List<string>();
             if (plan.OverlapPairs != null) foreach (var pair in plan.OverlapPairs)
@@ -397,15 +406,14 @@ namespace DimensionTraveler.Tests
 
         private void WriteTrace(int source, int boundary, bool from3D, string motion, string result, string outcome)
         {
+            if (!TestEvidence.Enabled) return;
             var id = (from3D ? "3D-2D" : "2D-3D") + "_" + (boundary < 0 ? "Center" : boundary == 0 ? "AB" : "BC")
                 + "_" + (char)('A' + source) + "_" + motion + caseSuffix;
             var trace = new Trace { caseId = id, requestResult = result, outcome = outcome,
                 failure = executor.LastFailure, scenePath = ScenePath,
                 sourceBounds = sources.Select(c => c.name + " center=" + c.bounds.center + " size=" + c.bounds.size).ToArray(),
                 frames = frames.ToArray() };
-            var directory = Path.GetFullPath(Path.Combine(Application.dataPath, "../Logs/Task017A/PhysicsRegressionTraces"));
-            Directory.CreateDirectory(directory);
-            File.WriteAllText(Path.Combine(directory, id + ".json"), JsonUtility.ToJson(trace, true));
+            TestEvidence.WriteJson(id + ".json", trace);
             TestContext.Out.WriteLine(id + " => " + outcome + "; " + executor.LastFailure);
         }
 

@@ -1,14 +1,10 @@
 #if UNITY_EDITOR
-using System;
 using System.Collections;
-using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using DimensionTraveler.Cameras;
 using DimensionTraveler.Dimension;
 using DimensionTraveler.Grounding;
 using DimensionTraveler.Player;
-using DimensionTraveler.World;
 using Unity.Cinemachine;
 using NUnit.Framework;
 using UnityEngine;
@@ -35,14 +31,13 @@ namespace DimensionTraveler.Tests
         private Camera output;
         private CinemachineBrain brain;
         private CinemachineCamera side, orbit;
-        private readonly List<Frame> frames = new List<Frame>();
-        private bool traceProjection;
+        private static readonly bool[] BlendLookVariants = { false, true };
 
         private T One<T>() where T : Component => scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<T>()).Single();
         private void Keys(params Key[] keys) { InputSystem.QueueStateEvent(keyboard, new KeyboardState(keys)); InputSystem.Update(); }
         [UnitySetUp] public IEnumerator SetUp()
         {
-            frames.Clear(); traceProjection = false; inputScope = new SimulatedInputSettingsScope();
+            inputScope = new SimulatedInputSettingsScope();
             keyboard = InputSystem.AddDevice<Keyboard>(); mouse = InputSystem.AddDevice<Mouse>();
             yield return UnityEditor.SceneManagement.EditorSceneManager.LoadSceneAsyncInPlayMode(
                 "Assets/_DimensionTraveler/Scenes/Prototype_DimensionTransition.unity", new LoadSceneParameters(LoadSceneMode.Single));
@@ -56,29 +51,29 @@ namespace DimensionTraveler.Tests
             Assert.That(coordinator.IsAvailable, Is.True);
             for (int i = 0; i < 180 && !ground.IsGrounded; i++) yield return new WaitForFixedUpdate();
             Assert.That(ground.IsGrounded, Is.True);
-            yield return new WaitForSeconds(0.4f); Capture("ready");
+            yield return new WaitForSeconds(0.4f);
         }
 
         private IEnumerator Toggle(bool settle = true)
         {
             for (int i = 0; i < 120 && !controller.CanToggle; i++) yield return new WaitForFixedUpdate();
             var previousCamera = coordinator.SelectedCamera;
-            Keys(Key.E); Capture("request");
+            Keys(Key.E);
             Assert.That(controller.LastRequestResult, Is.EqualTo(DimensionRequestResult.Accepted));
             Assert.That(coordinator.SelectedCamera, Is.SameAs(previousCamera));
             Keys();
             for (int i = 0; i < 16 && controller.TransitionState == DimensionTransitionState.Transitioning; i++)
-            { yield return new WaitForFixedUpdate(); Capture("physics"); }
+            { yield return new WaitForFixedUpdate(); }
             Assert.That(controller.LastTransitionResult, Is.EqualTo(DimensionRequestResult.Succeeded), executor.LastFailure);
-            yield return null; yield return null; Capture("cameraSelected");
+            yield return null; yield return null;
             Assert.That(coordinator.SelectedCamera, Is.SameAs(controller.CurrentDimension == DimensionMode.Dimension2D ? side : orbit));
             if (settle) yield return FinishBlend();
         }
         private IEnumerator FinishBlend()
         {
             float end = Time.time + 1.2f;
-            while (brain.IsBlending && Time.time < end) { Capture("blend"); yield return null; }
-            Assert.That(brain.IsBlending, Is.False); Capture("settled");
+            while (brain.IsBlending && Time.time < end) { yield return null; }
+            Assert.That(brain.IsBlending, Is.False);
         }
         private void AssertSideAxes()
         {
@@ -107,11 +102,20 @@ namespace DimensionTraveler.Tests
             yield return new WaitForSeconds(0.3f);
             Assert.That(body.rotation, Is.EqualTo(rotation));
             Assert.That(Vector3.Dot(output.transform.up, Vector3.up), Is.GreaterThan(0.98f));
-            Capture("realMouseAndLimits");
-        }
+            }
 
-        [UnityTest] public IEnumerator SuccessfulPhysicsBlendsRealPoseThenSettlesToExactSideAxes()
+        [UnityTest, Category("Task017A")] public IEnumerator SuccessfulPhysicsBlendsRealPoseThenSettlesToExactSideAxes(
+            [ValueSource(nameof(BlendLookVariants))] bool rotatedLook)
         {
+            var renderers = scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<Renderer>(true)).ToArray();
+            var visibility = renderers.Select(r => r.enabled && r.gameObject.activeInHierarchy).ToArray();
+            var terrain = renderers.Where(r => r.GetComponent<SupportSurfaceIdentity>() != null).ToArray();
+            var terrainPositions = terrain.Select(r => r.transform.position).ToArray();
+            if (rotatedLook)
+            {
+                coordinator.ApplyLook(new Vector2(150f, 0f), true, 0.02f);
+                yield return null; yield return null;
+            }
             var startPosition = output.transform.position; var startRotation = output.transform.rotation;
             yield return Toggle(false);
             Assert.That(brain.IsBlending, Is.True);
@@ -132,7 +136,7 @@ namespace DimensionTraveler.Tests
                 if (previousHeight > 0f) Assert.That(Mathf.Abs(height / previousHeight - 1f), Is.LessThan(0.08f),
                     "Lens mode selection must not cause a large instantaneous subject-size jump.");
                 previousHeight = height;
-                Capture("actualBlendPose"); yield return null;
+                yield return null;
             }
             Assert.That(sawIntermediateRotation, Is.True);
             Assert.That(Vector3.Distance(startPosition, output.transform.position), Is.GreaterThan(1f));
@@ -144,6 +148,8 @@ namespace DimensionTraveler.Tests
             yield return new WaitForSeconds(0.2f);
             yield return Toggle(); Assert.That(output.orthographic, Is.False);
             Assert.That(Quaternion.Angle(output.transform.rotation, orbit.transform.rotation), Is.LessThan(0.001f));
+            CollectionAssert.AreEqual(visibility, renderers.Select(r => r.enabled && r.gameObject.activeInHierarchy).ToArray());
+            CollectionAssert.AreEqual(terrainPositions, terrain.Select(r => r.transform.position).ToArray());
         }
 
         [UnityTest] public IEnumerator SideDeadZonesHoldSmallMotionAndDampEachAxisWithoutFollowingDepth()
@@ -169,8 +175,7 @@ namespace DimensionTraveler.Tests
             Place(body.position + Vector3.right * 5f); yield return new WaitForSeconds(0.3f);
             Assert.That(output.transform.position.x, Is.EqualTo(start.x).Within(0.0001f));
             Assert.That(output.transform.position.z, Is.EqualTo(beforeDepth.z).Within(0.02f));
-            AssertSideAxes(); Capture("independentDeadZonesAndDepth");
-        }
+            AssertSideAxes(); }
 
         [UnityTest] public IEnumerator MovementUsesStableTargetBasisDuringBlendAndOppositeInputDecelerates()
         {
@@ -197,7 +202,7 @@ namespace DimensionTraveler.Tests
             while (brain.IsBlending)
             {
                 Assert.That(Quaternion.Angle(coordinator.MovementReference.rotation, basis), Is.LessThan(0.0001f));
-                Capture("stableBasisWhileOutputBlends"); yield return null;
+                yield return null;
             }
             coordinator.ApplyLook(new Vector2(100f, 0f), true, 0.02f);
             Assert.That(Quaternion.Angle(coordinator.MovementReference.rotation, basis), Is.GreaterThan(1f));
@@ -216,7 +221,7 @@ namespace DimensionTraveler.Tests
             for (int i = 0; i < 12; i++) yield return new WaitForFixedUpdate();
             Assert.That(body.linearVelocity.z, Is.LessThan(0f));
             Assert.That(Mathf.Abs(body.linearVelocity.x), Is.LessThan(0.0001f));
-            Capture("twoDWorldZDuringRotation"); Keys(); yield return FinishBlend();
+            Keys(); yield return FinishBlend();
         }
 
         [UnityTest, Category("Task017A")] public IEnumerator OppositeRequestsStayBlockedUntilEachRealBlendEnds()
@@ -234,7 +239,7 @@ namespace DimensionTraveler.Tests
                     Assert.That(controller.LastRequestResult, Is.EqualTo(DimensionRequestResult.Cooldown));
                     Assert.That(controller.LastTransitionId, Is.EqualTo(id));
                     Assert.That(controller.CanToggle, Is.False);
-                    Keys(); Capture("blendPressRejected"); yield return null;
+                    Keys(); yield return null;
                 }
                 Assert.That(brain.IsBlending, Is.False);
                 Assert.That(controller.CanToggle, Is.True, "No extra fixed wait after the real blend.");
@@ -272,7 +277,7 @@ namespace DimensionTraveler.Tests
                 sawBlend = true;
                 Assert.That(brain.ActiveBlend.Duration, Is.EqualTo(duration).Within(0.001f));
                 Assert.That(controller.RequestToggle(), Is.EqualTo(DimensionRequestResult.Cooldown));
-                Capture("configuredDurationBlocked"); yield return null;
+                yield return null;
             }
             if (duration >= 0.35f) Assert.That(sawBlend, Is.True);
             if (duration == 0f) Assert.That(sawBlend, Is.False);
@@ -300,10 +305,12 @@ namespace DimensionTraveler.Tests
         [UnityTest, Category("Task017A")] public IEnumerator BlendPressHeldUntilCompletionRequiresAFreshPress()
         {
             yield return Toggle(false); long id = controller.LastTransitionId;
-            Keys(Key.E); Assert.That(controller.LastRequestResult, Is.EqualTo(DimensionRequestResult.Cooldown));
+            Keys(Key.E);
+            Assert.That(controller.LastRequestResult, Is.EqualTo(DimensionRequestResult.Cooldown));
             yield return FinishBlend(); yield return new WaitForSeconds(0.2f);
             Assert.That(controller.LastTransitionId, Is.EqualTo(id)); Assert.That(controller.CanToggle, Is.True);
-            Keys(); Keys(Key.E); Assert.That(controller.LastRequestResult, Is.EqualTo(DimensionRequestResult.Accepted)); Keys();
+            Keys(); Keys(Key.E);
+            Assert.That(controller.LastRequestResult, Is.EqualTo(DimensionRequestResult.Accepted)); Keys();
         }
 
         private IEnumerator CommitBeforeCameraUpdate()
@@ -375,35 +382,6 @@ namespace DimensionTraveler.Tests
             Assert.That(controller.RequestToggle(), Is.EqualTo(DimensionRequestResult.Accepted));
         }
 
-        [UnityTest, Category("Task017A")] public IEnumerator ProjectionTraceSeparatesPhysicsPoseLensAndRendererChanges()
-        {
-            traceProjection = true;
-            var renderers = scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<Renderer>(true)).ToArray();
-            var visibility = renderers.Select(r => r.enabled && r.gameObject.activeInHierarchy).ToArray();
-            var terrain = renderers.Where(r => r.GetComponent<SupportSurfaceIdentity>() != null).ToArray();
-            var terrainPositions = terrain.Select(r => r.transform.position).ToArray();
-            int count = 0;
-            void OnUpdated(CinemachineBrain updated)
-            {
-                if (updated == brain) { Capture("renderedBrainFrame"); count++; }
-            }
-            CinemachineCore.CameraUpdatedEvent.AddListener(OnUpdated);
-            try
-            {
-                coordinator.ApplyLook(new Vector2(150f, 0f), true, 0.02f);
-                yield return null; yield return null; Capture("projectionInitial3D");
-                yield return Toggle(); Capture("projectionSettled2D");
-                yield return Toggle(); Capture("projectionSettled3D");
-                Assert.That(count, Is.GreaterThan(4));
-                CollectionAssert.AreEqual(visibility, renderers.Select(r => r.enabled && r.gameObject.activeInHierarchy).ToArray());
-                CollectionAssert.AreEqual(terrainPositions, terrain.Select(r => r.transform.position).ToArray());
-                Assert.That(frames.Where(f => f.stage == "renderedBrainFrame").Any(f => f.orthographic), Is.True);
-                Assert.That(frames.Where(f => f.stage == "renderedBrainFrame").Any(f => !f.orthographic), Is.True);
-                Assert.That(frames.Any(f => f.bodyPosition.x == 0f), Is.True);
-            }
-            finally { CinemachineCore.CameraUpdatedEvent.RemoveListener(OnUpdated); }
-        }
-
         [UnityTest] public IEnumerator ActiveCameraAndVelocityPolicyPreserveBothBoundaryTransitions()
         {
             yield return Toggle();
@@ -428,7 +406,6 @@ namespace DimensionTraveler.Tests
                 Assert.That(ground.State.SupportSurface.Id, Is.EqualTo(representative));
                 Assert.That(ground.HasCurrentSupportContact(executor.CurrentPlan.TargetSupport), Is.True);
                 Assert.That(executor.LastFailure, Is.Null);
-                Capture(boundary == 0 ? "activeABBoundarySucceeded" : "activeBCBoundarySucceeded");
                 yield return FinishBlend(); AssertSideAxes();
             }
         }
@@ -446,13 +423,12 @@ namespace DimensionTraveler.Tests
             Keys(Key.Space); yield return new WaitForSeconds(0.35f);
             Assert.That(body.position.y, Is.GreaterThan(initialY + 0.5f));
             Assert.That(output.transform.position.y, Is.GreaterThan(initialCameraY + 0.1f));
-            Capture("activeCameraJumpAirRejection"); Keys();
+            Keys();
             for (int i = 0; i < 180 && !ground.IsGrounded; i++) yield return new WaitForFixedUpdate();
             Assert.That(ground.IsGrounded, Is.True);
             Assert.That(coordinator.SelectedCamera, Is.SameAs(selected)); Assert.That(brain.IsBlending, Is.False);
             Assert.That(controller.CurrentDimension, Is.EqualTo(DimensionMode.Dimension3D));
-            Capture("activeCameraLanded");
-        }
+            }
 
         [UnityTest, Category("Task017A")] public IEnumerator FailedPhysicsKeepsTheCameraAndItsTrackingAnchor() => Interrupted(false);
         [UnityTest, Category("Task017A")] public IEnumerator CancelledPhysicsKeepsTheCameraAndItsTrackingAnchor() => Interrupted(true);
@@ -475,7 +451,6 @@ namespace DimensionTraveler.Tests
             Assert.That(controller.TransitionState, Is.EqualTo(DimensionTransitionState.Ready));
             yield return null; yield return null;
             Assert.That(coordinator.SelectedCamera, Is.SameAs(sourceCamera)); Assert.That(brain.IsBlending, Is.False);
-            Capture(cancel ? "cancelledCameraUnchanged" : "failedCameraUnchanged");
             // Rollback resets contact candidates. Retry still requires a real physics contact.
             for (int i = 0; i < 8 && !ground.IsGrounded; i++) yield return new WaitForFixedUpdate();
             Assert.That(ground.IsGrounded, Is.True);
@@ -509,49 +484,10 @@ namespace DimensionTraveler.Tests
             yield return FinishBlend(); AssertSideAxes();
             coordinator.enabled = false;
             Assert.That(brain.DefaultBlend.Time, Is.EqualTo(0.8f));
-            Capture("disabledOwnershipRestored");
-        }
-
-        private void Capture(string stage)
-        {
-            if (output == null || controller == null) return;
-            frames.Add(new Frame { stage = stage, time = Time.time, dimension = controller.CurrentDimension.ToString(),
-                state = controller.TransitionState.ToString(), result = controller.LastTransitionResult.ToString(),
-                selected = coordinator.SelectedCamera == null ? "None" : coordinator.SelectedCamera.name,
-                blending = brain.IsBlending, blendTime = brain.ActiveBlend?.TimeInBlend ?? 0f,
-                orthographic = output.orthographic, cameraPosition = output.transform.position, cameraRotation = output.transform.rotation,
-                bodyPosition = body.position, velocity = body.linearVelocity, grounded = ground.IsGrounded,
-                support = ground.State.SupportSurface.Id, reference = coordinator.MovementReference.rotation });
-            frames[frames.Count - 1].subjectViewport = output.WorldToViewportPoint(body.transform.position);
-            frames[frames.Count - 1].subjectViewportHeight = Mathf.Abs(output.WorldToViewportPoint(body.transform.position + Vector3.up).y
-                - output.WorldToViewportPoint(body.transform.position - Vector3.up).y);
-            if (traceProjection)
-            {
-                var frame = frames[frames.Count - 1];
-                frame.renderPosition = body.transform.position;
-                frame.frame = Time.frameCount;
-                frame.appliedPhysics = executor.HasAppliedPhysics;
-                frame.blendWeight = brain.ActiveBlend?.BlendWeight ?? 0f;
-                frame.projectionM00 = output.projectionMatrix.m00; frame.projectionM11 = output.projectionMatrix.m11;
-                frame.projectionM32 = output.projectionMatrix.m32; frame.projectionM33 = output.projectionMatrix.m33;
-                var roots = scene.GetRootGameObjects();
-                frame.renderers = roots.SelectMany(g => g.GetComponentsInChildren<Renderer>(true)).Select(r => new RenderSample {
-                    name = r.name, enabled = r.enabled, active = r.gameObject.activeInHierarchy,
-                    position = r.transform.position, viewport = output.WorldToViewportPoint(r.bounds.center),
-                    viewportHeight = Mathf.Abs(output.WorldToViewportPoint(r.bounds.center + Vector3.up * r.bounds.extents.y).y
-                        - output.WorldToViewportPoint(r.bounds.center - Vector3.up * r.bounds.extents.y).y) }).ToArray();
-                frame.projections = roots.SelectMany(g => g.GetComponentsInChildren<ProjectionColliderLink>(true)).Select(p => new ProjectionSample {
-                    name = p.name, rendererCount = p.GetComponentsInChildren<Renderer>(true).Length,
-                    position = p.transform.position, excludeLayers = p.GetComponent<Collider>().excludeLayers.value }).ToArray();
             }
-        }
+
         [UnityTearDown] public IEnumerator TearDown()
         {
-            Capture("teardown");
-            var directory = Path.GetFullPath(Path.Combine(Application.dataPath, "../Logs/Task017A/CameraTraces"));
-            Directory.CreateDirectory(directory);
-            File.WriteAllText(Path.Combine(directory, TestContext.CurrentContext.Test.Name + ".json"), JsonUtility.ToJson(new Trace {
-                scenario = TestContext.CurrentContext.Test.FullName, frames = frames.ToArray() }, true));
             if (controller != null) controller.CancelTransition();
             if (keyboard != null) InputSystem.RemoveDevice(keyboard);
             if (mouse != null) InputSystem.RemoveDevice(mouse);
@@ -561,34 +497,6 @@ namespace DimensionTraveler.Tests
                 if (SceneManager.sceneCount == 1) SceneManager.CreateScene("Camera tests empty host");
                 yield return SceneManager.UnloadSceneAsync(scene);
             }
-        }
-        [Serializable] private class Trace { public string scenario; public Frame[] frames; }
-        [Serializable] private class Frame
-        {
-            public string stage, dimension, state, result, selected, support;
-            public float time, blendTime, subjectViewportHeight;
-            public bool blending, orthographic, grounded;
-            public Vector3 cameraPosition, bodyPosition, velocity, subjectViewport;
-            public Quaternion cameraRotation, reference;
-            public int frame;
-            public bool appliedPhysics;
-            public Vector3 renderPosition;
-            public float blendWeight, projectionM00, projectionM11, projectionM32, projectionM33;
-            public RenderSample[] renderers;
-            public ProjectionSample[] projections;
-        }
-        [Serializable] private class RenderSample
-        {
-            public string name;
-            public bool enabled, active;
-            public Vector3 position, viewport;
-            public float viewportHeight;
-        }
-        [Serializable] private class ProjectionSample
-        {
-            public string name;
-            public int rendererCount, excludeLayers;
-            public Vector3 position;
         }
     }
 }

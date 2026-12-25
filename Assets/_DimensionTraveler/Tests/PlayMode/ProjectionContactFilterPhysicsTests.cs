@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -305,8 +304,7 @@ namespace DimensionTraveler.Tests
         private static string F(float value) => value.ToString("R", CultureInfo.InvariantCulture);
         private static void Save(string name, IEnumerable<string> rows)
         {
-            var folder = Path.GetFullPath(Path.Combine(Application.dataPath, "../Logs/Task012B"));
-            Directory.CreateDirectory(folder); File.WriteAllLines(Path.Combine(folder, name + ".csv"), rows);
+            TestEvidence.WriteLines(name + ".csv", rows);
         }
 
         private sealed class Rig

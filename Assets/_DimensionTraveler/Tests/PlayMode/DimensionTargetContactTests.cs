@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using DimensionTraveler.Dimension;
@@ -387,6 +386,7 @@ namespace DimensionTraveler.Tests
 
         private void Capture(string stage)
         {
+            if (!TestEvidence.Enabled) return;
             if (body == null || ground == null) return;
             var state = ground.State;
             frames.Add(new Frame { stage = stage, position = body.position, velocity = body.linearVelocity,
@@ -402,11 +402,8 @@ namespace DimensionTraveler.Tests
         [UnityTearDown] public IEnumerator TearDown()
         {
             Capture("teardown");
-            var directory = Path.GetFullPath(Path.Combine(Application.dataPath, "../Logs/Task017A/TargetContactRegressionTraces"));
-            Directory.CreateDirectory(directory);
-            var filename = string.Concat(TestContext.CurrentContext.Test.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
-            File.WriteAllText(Path.Combine(directory, filename + ".json"), JsonUtility.ToJson(new Trace {
-                scenario = TestContext.CurrentContext.Test.FullName, frames = frames.ToArray() }, true));
+            TestEvidence.WriteJson(TestContext.CurrentContext.Test.Name + ".json", new Trace {
+                scenario = TestContext.CurrentContext.Test.FullName, frames = frames.ToArray() });
             if (controller != null) controller.CancelTransition();
             if (scene.IsValid() && scene.isLoaded) yield return SceneManager.UnloadSceneAsync(scene);
         }
