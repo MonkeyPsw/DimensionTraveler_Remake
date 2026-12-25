@@ -1,6 +1,6 @@
 # Dimension Controller — 차원 상태 및 전환 요청 관리
 
-Task 014부터의 구현 기록이다. Task 014 단계에서 실행 성공은 **테스트 실행 주체의 완료 확인**이며, 뒤의 Task 015~017에서 실제 위치, 물리, 카메라를 연결했다. 현재 카메라 연결 환경의 요청 제한은 **Task 017-A**, 전체 구성과 최종 통합 검증 및 완료 판단은 문서 끝의 **Task 018**을 따른다. 과거의 고정 쿨다운 및 Blend 중 재전환 허용 설명은 해당 단계의 기록이다.
+Task 014부터의 구현 기록이다. Task 014 단계에서 실행 성공은 **테스트 실행 주체의 완료 확인**이며, 뒤의 Task 015~017에서 실제 위치, 물리, 카메라를 연결했다. 현재 카메라 연결 환경의 요청 제한은 **Task 017-A**, 전체 구성과 최종 통합 검증은 **Task 018**, 깊이 이동 시 카메라 보정과 최신 회귀 결과는 문서 끝의 **Task 020**을 따른다. 과거의 고정 쿨다운, Blend 중 재전환 허용 및 성공 확정 때만 수행하던 Warp 설명은 해당 단계의 기록이다.
 
 ## 상태와 소유권
 
@@ -928,3 +928,115 @@ Git 없이 시작 해시와 대조해 검사 대상 224개 중 **이 문서 외 
 - [x] 기술 문서 갱신 및 사람이 직접 수행할 절차 정리
 
 위 체크는 기술 검증과 절차 정리의 완료를 뜻하며, 아직 하지 않은 사람의 체감 품질 평가를 통과 처리한 것은 아니다.
+
+## Task 020 — 깊이 이동과 카메라 추적 동기화
+
+### 관측 원인과 적용 범위
+
+Unity 6000.7.0f1과 실제 설치된 Cinemachine **6.7.0**의 `CinemachineCamera.OnTargetObjectWarped`, PositionComposer 및 Brain LateUpdate 경로를 확인했다. 기존 위치 배치는 Rigidbody 위치와 렌더 Transform을 새 X로 옮기지만, Coordinator는 물리 전환이 확정될 때까지 Follow Target의 XYZ를 유지했다. 기존 Warp는 **성공 커밋 후 카메라 선택 시점**에만 outgoing Follow와 Cinemachine 추적 상태를 새 깊이로 옮겼다. 따라서 접촉 확인을 기다리는 출력 프레임에서는 플레이어만 새 깊이에 있고 카메라는 이전 깊이에 있었다.
+
+회전한 A의 같은 시작 조건에서 Perspective 카메라와 플레이어 사이의 화면 깊이가 약 7m에서 2.477m로 줄고, 중심은 (0.500, 0.500)에서 (0.837, -0.070)으로 벗어났다. 이것이 해당 조건의 높이 **131.25% 증가**를 일으켰다. Task 017-A/018의 약 129~131% 기록은 보존하며 모든 전환의 공통 수치로 취급하지 않는다. B에서 돌아오는 outgoing Orthographic 카메라는 깊이만 달라져도 중심과 크기는 같았으므로 양방향의 기존 증상이 동일하지도 않았다.
+
+Renderer 표시 전환이나 투영 지형의 새로운 시각 표현은 원인이 아니었다. 이번에도 Renderer, 지형, 플레이어 물리 위치, 접지, 지지 선택, 매핑 및 충돌 예외 규칙은 변경하지 않았다. 전환 성공 전에는 논리 차원과 선택 카메라를 유지한다.
+
+### 비교한 방식과 선택
+
+| 방식 | 실제 비교 결과와 결정 |
+| --- | --- |
+| A. 기존 성공 확정 시 Warp | 원본 코드에서 9개 조건을 측정한 대조군. 회전한 A의 미확정 깊이 배치에서 중심 거리 0.661884, 높이 +131.25% 재현 |
+| B. 물리 배치와 추적 보정 동기화 | 같은 9개 조건에서 기존 Warp의 X 보정을 물리 배치가 렌더 Transform에 나타나는 시점부터 적용. 회전한 A의 해당 중심 거리 약 6e-8, 높이 변화 절댓값 약 0.000014%로 감소. **최종 적용** |
+| C. 화면 평면의 위치 보정 | 기존 코드에서 물리 변위의 카메라 화면 평면 성분만 Follow와 추적 상태에 반영하는 최소 시제품을 비교. 회전한 A의 중심 거리는 약 1.23e-7로 작아졌으나 높이는 **186.45% 증가**. 중심만 맞추는 이 시제품은 채택하지 않음 |
+
+C는 모든 화면 기반 보정 방식의 가능성을 배제한 실험이 아니다. 해당 시제품은 성공 확정 전 구간만 비교했고 커밋 전에 임시 보정을 해제했다. 거리 및 Lens까지 함께 관리하는 별도 화면 정합 시스템을 추가할 필요 없이 B가 핵심 문제를 해결하므로 범위를 확장하지 않았다. [ScreenPlaneCandidateSummary.json](../Logs/Task020/ScreenPlaneCandidateSummary.json)에 결과를 보존했다.
+
+### Warp 및 물리, 카메라 실행 순서
+
+변경 Runtime은 `DimensionCameraCoordinator.cs` 한 파일이다. 같은 Controller의 `DimensionPhysicsTransition.HasAppliedPhysics`와 `ActiveTransition`을 읽어 실제 배치 적용 구간을 관찰한다. 카메라에서 물리 전환을 시작하거나 성공시키지 않는다.
+
+1. 요청 승인 후 Controller는 Transitioning이며 현재 차원과 카메라를 유지한다.
+2. 기존 물리 실행기가 목표 X에 배치하고 실제 목표 접촉을 기다린다.
+3. Coordinator의 Update와 Brain보다 앞선 LateUpdate에서 **렌더 플레이어 Transform의 X와 선택된 Follow X의 차이**를 구한다. Follow에 이 차이를 반영하고 `OnTargetObjectWarped`로 Cinemachine의 추적 이력도 같은 양만큼 옮긴다. Y/Z 프레이밍은 미확정 구간 동안 기존처럼 유지한다.
+4. 실제 접촉 확인과 성공 조건은 기존 실행기 및 Controller가 판단한다. 성공 후 기존 우선순위 선택, incoming `PreviousStateIsValid=false`, EaseInOut Blend를 수행한다.
+5. 성공 또는 롤백 다음 관측에서 한 번 더 실제 렌더 깊이에 맞춘 뒤 정상 추적으로 돌아간다. 실패/취소 시 복구된 플레이어 깊이를 따라 되돌아가며 카메라 차원 전환을 시작하지 않는다.
+6. 실제 Brain 평가 및 Blend 완료를 쓰는 기존 요청 Gate가 제한을 해제한다. 고정 대기 시간은 추가하지 않는다.
+
+보정은 매번 절대 깊이의 차이로 계산하므로 같은 프레임에 Update와 LateUpdate가 실행되어도 중복 가산하지 않는다. `compensatingPhysicalDepth`는 복구 후 마지막 관측을 위한 카메라 내부 표식이며 새 차원 상태머신이 아니다. 평소 3D 이동은 기존 Follow 및 damping 경로를 사용한다. 비활성화 때 표식을 해제하고 재활성화는 기존 현재 차원 동기화와 incoming 초기화를 따른다.
+
+**정착한 2D 카메라**의 Follow X=0, 카메라 X=설정 거리 7, 오른쪽 +Z/위 +Y/전방 -X는 유지한다. 미확정 2D→3D 배치에서는 outgoing 2D Follow와 카메라에 임시 깊이 오프셋이 있을 수 있다. 따라서 과거의 “2D Follow는 항상 X=0”은 정착 상태에 대한 규칙이며 이 짧은 보정 구간에는 적용하지 않는다. 논리 차원, 물리 위치와 지원 규약은 바꾸지 않았다.
+
+### Lens 및 거리 대안 비교
+
+기존 값은 3D FOV=55도, 2D Orthographic Size=3.65, 거리=7m다. 기존 숨은 Lens 값 정합 계산도 유지했다. 다음은 회전한 A의 3D→2D와 B의 2D→3D에서 별도 개발 계측으로만 변경한 값이다. 아래 수치는 화면 높이의 **시작 대비 끝 변화 / 전체 구간 최대 인접 출력 프레임 변화 절댓값**이다.
+
+| 설정 대안 | A 3D→2D | B 2D→3D |
+| --- | --- | --- |
+| 기존 Lens 및 거리 | +4.768% / 2.419% | -4.551% / 2.481% |
+| 3D FOV=53도 | +0.343% / 2.463% | -0.342% / 2.526% |
+| 2D Size=3.82 | +0.105% / 2.466% | -0.105% / 2.528% |
+| 3D 거리=6.7m | +0.260% / 2.464% | -0.259% / 2.526% |
+| 시작 높이를 한 번 맞춤 | 약 0% / 2.466% | 약 0% / 2.529% |
+
+시작 높이 정합은 A에서 목표 Size≈3.82403, B에서 목표 FOV≈52.8434도를 사용했다. 시작/끝 크기 차이는 줄지만, 남은 투영 모드 전환 프레임의 변화는 기존보다 줄지 않았다. 임의 시점마다 사용자 FOV/Size를 덮어쓰는 수명 관리도 필요해진다. **최종 Lens와 씬 설정은 기존 값을 유지**했다. 물리 배치 시 생기던 큰 크기 급변은 B의 깊이 동기화만으로 완화했다. [LensStudy.json](../Logs/Task020/LensStudy.json), [LensStudySummary.json](../Logs/Task020/LensStudySummary.json)에 실험 결과를 보존했다.
+
+### 동일 조건의 전후 측정
+
+Assets 밖의 [MeasureCamera.cs](../Logs/Task020/MeasureCamera.cs)를 실제 개발 씬에서 실행했다. 각 조건을 같은 시작 Rigidbody 위치, 지정 속도, yaw/pitch로 맞추고 실제 PhysX 접촉과 기존 실행기의 배치/성공 확인을 사용했다. 시작 좌표/속도/각도의 전후 차이는 9개 모두 0이다. 제어 측정에서는 Motor/InputReader를 끄고 실행기 단계를 명시적으로 진행해 **미확정 물리 배치와 성공 확정**을 분리했다. 별도의 실제 자동 입력 검증은 다음 절에 기록한다.
+
+요청 직전, 배치 직전, 배치 직후, 성공 확정 직전/직후의 수동 상태와 `CameraUpdatedEvent`의 실제 Brain 출력 프레임을 따로 기록했다. 품질 수치는 **Brain 출력 후 프레임만** 사용한다. 배치 API 직후 아직 Brain이 평가하지 않은 내부 상태를 화면 점프로 합산하지 않는다. 화면 중심은 렌더 Transform의 정규화 viewport XY 거리, 높이는 같은 Transform의 월드 Y±1m 두 점 투영 차이다. 실제 모델 픽셀 높이/가림 또는 사람이 본 자연스러움을 측정한 것은 아니다. 출력 프레임 수는 실행 스케줄에 따라 달라지므로 작은 최대 프레임 차이의 변동을 개선 효과로 과장하지 않는다.
+
+| 조건 | 깊이 배치 중심 거리 전→후 | 같은 순간 높이 변화 전→후 | 전체 구간 최대 높이 프레임 변화 전→후 |
+| --- | --- | --- | --- |
+| A 기본, X=-5, Z=-2.25, yaw=-90, pitch=18 | 0.661126 → 약 3e-8 | +146.30% → 0% | 146.30% → 1.23% |
+| A 회전, 같은 위치, yaw=-72, pitch=18 | 0.661884 → 약 6e-8 | +131.25% → 약 0% | 131.25% → 2.42% |
+| B 복귀, 2D Z=0 → X=5 | 약 3e-8 → 0 | 0% → 0% | 2.47% → 2.48% |
+| C 복귀, 2D Z=3 → X=-10 | 약 6e-8 → 0 | 0% → 0% | 2.48% → 2.48% |
+| A/B, 3D B 깊이5, Z=-1.5 → 2D | 0.142312 → 0 | -36.81% → 약 0% | 58.26% → 2.42% |
+| A/B, 2D A 선택, Z=-1.5 → 3D | 약 6e-8 → 0 | 0% → 0% | 2.48% → 2.48% |
+| B/C, 3D C 깊이-10, Z=1.5 → 2D | 1.603641 → 약 6e-8 | 주석 참조 → 약 0% | 주석 참조 → 2.42% |
+| B/C, 2D B 선택, Z=1.5 → 3D | 약 6e-8 → 0 | 0% → 0% | 2.48% → 2.48% |
+| A 회전 및 초기 Z속도3m/s | 0.661884 → 약 6e-8 | +131.25% → 약 0% | 131.25% → 1.47% |
+
+B/C의 기존 미확정 3D→2D에서는 viewport Z≈-2.045로 플레이어 기준점이 카메라 뒤였다. 그때 산출된 절댓값 높이 +412.84%를 실제 보이는 플레이어 크기로 해석하지 않는다. 개선 후 viewport Z≈7이며 같은 배치 순간의 중심과 크기가 유지됐다. 경계에서 대표 SupportSurface가 다른 원본을 선택해도 계획한 목표의 실제 접촉이 남아 있으면 성공하는 Task 016-B 규칙은 그대로다.
+
+카메라 최대 월드 이동은 원본 깊이에 따라 여전히 **약 5m 또는 10m**다. 이것은 플레이어와 추적 좌표계를 함께 옮기는 보정이며 이동량 자체를 실패로 판단하지 않는다. 회전한 A의 최대 인접 회전은 전 약 0.334도, 후 약 0.401도이며 지속 Blend 중의 작은 회전이다. 고정 시간 간격 측정은 아니므로 이를 회전 품질의 우열로 판정하지 않는다. 9개 모두 이동 기준 불일치 0, 기준 회전 최대 변화 측정값 0도다. 개선 후에도 이동 조건의 정상적인 화면 내 이동과 deadzone은 남는다.
+
+원시 전후 기록은 [Baseline.json](../Logs/Task020/Baseline.json), [Synchronized.json](../Logs/Task020/Synchronized.json), 집계는 [BeforeAfterComparison.json](../Logs/Task020/BeforeAfterComparison.json), [SynchronizedSummary.json](../Logs/Task020/SynchronizedSummary.json)이다. 과거 Task 017-A/018 진단 로그를 덮어쓰지 않았다.
+
+### 실제 자동 입력, 실패/취소 및 회귀 검증
+
+[VerifyIntegration.cs](../Logs/Task020/VerifyIntegration.cs)는 Task 018의 검증 경로를 재사용하고 출력만 Task020으로 분리했다. 실제 Input System의 가상 Keyboard/Mouse와 자동 FixedUpdate/PhysX/Brain을 사용했으며 사람이 직접 플레이한 것은 아니다.
+
+- **4717프레임**, 승인 전환 **16회 모두 성공**, 정상 공중 거부 2회, 예상하지 못한 롤백 0회다. 이동/점프/착지/B 깊이 복귀, B에서 정지 왕복 6회, 다른 A 깊이 복귀와 Overlap C 이탈을 포함한다.
+- 커밋 목표 깊이와 정지 왕복 위치의 최대 오차는 각각 측정값 **0m**다. 검사 허용치는 0.0001m이며 장시간/모든 조건의 영 오차 보장은 아니다. Blend 중 이동 기준 최대 변화도 측정값 0도다.
+- E 유지 후 Blend 종료 시 자동 재전환이 없고 다음 새 누름은 허용됐다. 실제 발판 끝에서 코요테 기회가 남은 약 4.39ms 시점에도 E는 NotGrounded로 거부됐으며 Y≈0.466m까지 정상 낙하했다.
+- Coordinator/InputReader의 두 차례 재활성화 후 입력 및 Brain 구독은 각각 1→1, 중복 0개다. 중첩 쌍만 무시하고 실제 지지를 보호했으며 완전 이탈 후 소유 쌍 0개와 native IgnoreCollision=false를 확인했다. [LiveIntegration.json](../Logs/Task020/LiveIntegration.json)이 상세 근거다.
+- 실패/취소 시 물리 위치 및 속도 스냅샷의 정확 복구를 유지하고, 임시 카메라 깊이 보정도 복구함을 기존 테스트에 추가했다. 별도 [InterruptedMeasurement.json](../Logs/Task020/InterruptedMeasurement.json)에서도 두 경우 모두 위치 스냅샷과 추적 기준 복구 오차 측정값 0, Blend 없음이었다.
+
+신규 테스트는 양방향의 **미확정 깊이 배치 프레이밍**을 검증하는 `UncommittedDepthPlacementPreservesFramingInBothDirections` 1개만 추가했다. 기존 실패/취소 2개는 `...RestoresCompensatedCameraAndTrackingAnchor`로 이름을 바꾸고 임시 보정과 복구 후 화면/기준을 검증하도록 보강했다. 기존 비활성화 테스트에 Blend 도중 비활성화/재활성화 경로를 포함했다. 기존 물리 복구 및 접촉 재확인, 재요청 조건 Assert는 보존했다.
+
+카메라 집중 실행은 최초 27개 중 26개 통과, 신규 복구 후 좌표의 완전 일치 Assert 1개 실패였다. 복구 뒤 정상 추적이 재개되는 좌표 비교는 0.0001m와 실제 렌더 플레이어 위치를 함께 확인하도록 바꿨으며, 물리 스냅샷의 정확 일치 기준은 유지했다. 관련 실패/취소 2개만 재실행해 2/2 통과했다. [FocusedCameraTests.json](../Logs/Task020/FocusedCameraTests.json), [FocusedRecoveryRetest.json](../Logs/Task020/FocusedRecoveryRetest.json)에 최초 실패도 보존했다.
+
+최종 전체 실행은 **729/729 통과**, EditMode **353/353**, PlayMode **376/376**이다. 기존 728개는 두 복구 테스트의 이름 대응을 포함해 모두 보존했고 신규 1개만 추가했다. 실패/건너뜀/불확정 0개이며 최종 전체 실행은 **1회**, **105.60초**, ID는 `1f2cbd691e0848489fd5a42cd19cac7f`다. 카메라 씬 27개, 경계 진단 34개, 목표 접촉 28개, ProjectionContactFilter 물리 35개도 모두 통과했다. [FullResults.json](../Logs/Task020/FullResults.json)과 [ChangeAudit.json](../Logs/Task020/ChangeAudit.json)에 결과 및 기존 테스트 대응을 보존했다.
+
+Console을 비우지 않고 시작 cursor=0/session=`72c016c2d8f24e78b5fb737d6403fb75`부터 확인했다. **오류 0개, 경고 0개, compilationFailed=false**다. [ConsoleSinceStart.json](../Logs/Task020/ConsoleSinceStart.json), [ConsoleFinalStatus.json](../Logs/Task020/ConsoleFinalStatus.json)이 근거다.
+
+최종 Editor는 PlayMode 정지, sceneDirty=false, autoTick=false, runInBackground=false다. Camera/Brain/Coordinator 각 1개와 CinemachineCamera 2개를 유지했고, 활성 요청/소유 충돌 예외/생성 Projection 잔존/프로젝트 물리 및 Brain 구독은 모두 0개다. [FinalResources.json](../Logs/Task020/FinalResources.json), [EditorFinal.json](../Logs/Task020/EditorFinal.json)을 참고한다.
+
+시작 해시 266개와 비교해 변경은 **Coordinator Runtime, CameraSceneTests, 이 문서의 3개 파일**이며 나머지 263개는 동일하다. Assets/Docs/ProjectSettings/Packages 추가 및 삭제는 0개, 씬/프리팹/설정/Lens 자산 변경은 0개다. 기존 진단 로그 2006개와 이 문서의 과거 본문 보존도 확인했다. 새 계측 스크립트와 결과는 Assets 밖 로컬 `Logs/Task020/`에만 남겼다. 원본 G: 프로젝트와 Git은 작업하지 않았다.
+
+자동 검증과 최소 카메라 수정의 근거는 확보돼 **PR 준비 가능**하다. 사람의 최종 조작감/카메라 품질 확인은 아래 절차로 별도 수행해야 한다. 이번 작업에서 PR 생성이나 Git 작업은 수행하지 않았다.
+
+### 남은 시각적 한계와 직접 플레이 절차
+
+큰 물리 배치 프레이밍 급변은 완화했지만, **Perspective/Orthographic 모드는 Blend 중 한 시점에 전환**된다. 회전한 A와 B의 해당 프레임 높이 변화 약 2.4~2.5%, 시작/끝 높이 차이 약 +4.77%/-4.55%는 남는다. 모든 깊이의 지형을 같은 화면 크기와 원근감으로 동시에 맞출 수 없다. 월드에 고정된 배경의 시차, 가림, 깊이 이동에 따른 구도 변화도 남으며 이 계측은 픽셀 가림 품질을 평가하지 않았다. 새로운 Lens 시스템, 합성/디졸브, Renderer 변경 또는 Blend 시간 연장으로 숨기지 않았다.
+
+사람이 다음 항목을 직접 확인해야 한다. 이번 자동 검증으로 체감 품질 승인을 대신하지 않는다.
+
+1. `Prototype_DimensionTransition`을 열어 3D A에 착지하고 E로 2D 진입한다. 기본 시점과 좌우로 회전한 시점에서 중심 이탈, 크기 급변, 배경 시차를 비교한다.
+2. 2D에서 B 중앙으로 이동한 뒤 3D 복귀한다. X=5 깊이 정렬과 카메라 기준 이동, 속도 방향의 직관성을 살핀다. C 복귀의 더 큰 깊이 차이도 확인한다.
+3. A/B와 B/C 경계에서 정지, 이동, 반대 입력으로 양방향 전환한다. 실제 지지를 유지할 때 되돌아오는지와 발판 식별이 어려워지는 조건을 구분해 기록한다.
+4. E를 Blend 이후까지 유지해 자동 재전환이 없음을 보고, 떼었다가 Blend 직후 새로 누르면 반응하는지 확인한다. 이동하면서 시점 Blend가 이동 기준을 흔드는지도 체감한다.
+5. B에서 여러 번 왕복해 카메라 중심이 누적 이동하는지 살피고, PlayMode의 Coordinator를 Blend 도중 껐다 켜서 현재 차원 추적과 입력 복귀를 확인한다. Runtime 상태를 씬에 저장하지 않는다.
+6. 최종 2D 축/수평 및 수직 deadzone, 점프/착지와 실제 끝 낙하의 조작감, 원근 전환 중 지형과 플레이어의 가림을 확인한다. 체감상 문제가 남으면 위치, yaw/pitch, 이동 입력, 방향 및 발판 ID를 함께 기록한다.
+
+자동 검증은 현재 Windows Editor와 지원하는 정적 Box 지형/개발 씬 범위다. 다른 플랫폼/빌드, 복잡한 동적 지형 및 장시간 스트레스는 이번 결과에 포함하지 않는다.

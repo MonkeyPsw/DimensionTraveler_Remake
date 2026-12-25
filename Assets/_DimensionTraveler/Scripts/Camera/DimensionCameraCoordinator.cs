@@ -36,6 +36,8 @@ namespace DimensionTraveler.Cameras
         private int previousThreeDPriority, previousTwoDPriority;
         private bool ownsSettings;
         private bool awaitingBrainUpdate;
+        private DimensionPhysicsTransition physicsTransition;
+        private bool compensatingPhysicalDepth;
 
         public bool IsAvailable => isActiveAndEnabled && ownsSettings;
         public CinemachineCamera SelectedCamera => selected;
@@ -70,11 +72,14 @@ namespace DimensionTraveler.Cameras
             previousThreeDPriority = threeDCamera.Priority;
             previousTwoDPriority = twoDCamera.Priority;
             ownsSettings = true;
+            physicsTransition = controller.GetComponent<DimensionPhysicsTransition>();
+            compensatingPhysicalDepth = false;
             controller.SetRequestGate(this);
             CinemachineCore.CameraUpdatedEvent.AddListener(OnBrainUpdated);
             motor.MovementCamera = movementReference;
             brain.DefaultBlend = new CinemachineBlendDefinition(CinemachineBlendDefinition.Styles.EaseInOut, blendSeconds);
             UpdateOrientation();
+            SynchronizePhysicalDepth();
             SynchronizeCamera();
         }
 
@@ -95,6 +100,7 @@ namespace DimensionTraveler.Cameras
             brain.DefaultBlend = new CinemachineBlendDefinition(CinemachineBlendDefinition.Styles.EaseInOut, Mathf.Max(0f, blendSeconds));
             if (inputReader != null) ApplyLook(inputReader.LookInput, inputReader.LookIsPointerDelta, Time.unscaledDeltaTime);
             UpdateOrientation();
+            SynchronizePhysicalDepth();
             SynchronizeCamera();
         }
 
@@ -130,19 +136,9 @@ namespace DimensionTraveler.Cameras
         {
             var target = controller.CurrentDimension == DimensionMode.Dimension2D ? twoDCamera : threeDCamera;
             if (selected == target) return;
-            if (selected != null && selected.Follow != null)
-            {
-                // The committed depth teleport changes the subject's coordinate frame.
-                // Move the outgoing shot with it before blending, so the subject does not
-                // become huge/off-screen while the camera travels between depth planes.
-                // An outgoing side anchor may carry this offset while 3D is active; every
-                // incoming/active 2D shot is explicitly restored to the X=0 plane below.
-                var shift = Vector3.right * (playerTarget.position.x - selected.Follow.position.x);
-                selected.Follow.position += shift;
-                selected.OnTargetObjectWarped(selected.Follow, shift);
-            }
+            WarpSelectedDepthToPlayer();
             // Reset only the incoming shot at its committed landing pose. The outgoing anchor
-            // stays still, including during an uncommitted teleport or a failed transaction.
+            // keeps its Y/Z framing; depth follows physical placement before it is committed.
             RefreshActiveTarget();
             target.PreviousStateIsValid = false;
             threeDCamera.Priority = target == threeDCamera ? 20 : 10;
@@ -153,7 +149,30 @@ namespace DimensionTraveler.Cameras
 
         private void LateUpdate()
         {
-            if (IsAvailable) RefreshActiveTarget();
+            if (!IsAvailable) return;
+            // Interpolation publishes the rendered pose before LateUpdate. Match that pose
+            // before the Brain evaluates the shot, as well as the Update selection boundary.
+            SynchronizePhysicalDepth();
+            RefreshActiveTarget();
+        }
+
+        private void SynchronizePhysicalDepth()
+        {
+            bool applied = controller.ActiveTransition.HasValue && physicsTransition != null
+                && physicsTransition.HasAppliedPhysics;
+            // One final observation after commit/rollback aligns with the actual restored pose.
+            // Ordinary 3D movement still uses the existing tracking/damping path.
+            if (applied || compensatingPhysicalDepth) WarpSelectedDepthToPlayer();
+            compensatingPhysicalDepth = applied;
+        }
+
+        private void WarpSelectedDepthToPlayer()
+        {
+            if (selected == null || selected.Follow == null) return;
+            var shift = Vector3.right * (playerTarget.position.x - selected.Follow.position.x);
+            if (shift.x == 0f) return;
+            selected.Follow.position += shift;
+            selected.OnTargetObjectWarped(selected.Follow, shift);
         }
 
         private void RefreshActiveTarget()
@@ -174,6 +193,7 @@ namespace DimensionTraveler.Cameras
             if (!ownsSettings) return;
             CinemachineCore.CameraUpdatedEvent.RemoveListener(OnBrainUpdated);
             awaitingBrainUpdate = false;
+            compensatingPhysicalDepth = false;
             if (motor != null && motor.MovementCamera == movementReference) motor.MovementCamera = previousMovementReference;
             if (brain != null) brain.DefaultBlend = previousBlend;
             if (threeDCamera != null) threeDCamera.Priority = previousThreeDPriority;

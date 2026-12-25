@@ -430,18 +430,62 @@ namespace DimensionTraveler.Tests
             Assert.That(controller.CurrentDimension, Is.EqualTo(DimensionMode.Dimension3D));
             }
 
-        [UnityTest, Category("Task017A")] public IEnumerator FailedPhysicsKeepsTheCameraAndItsTrackingAnchor() => Interrupted(false);
-        [UnityTest, Category("Task017A")] public IEnumerator CancelledPhysicsKeepsTheCameraAndItsTrackingAnchor() => Interrupted(true);
+        private Vector2 PlayerScreenCenter() => output.WorldToViewportPoint(body.transform.position);
+        private float PlayerScreenHeight() => Mathf.Abs(output.WorldToViewportPoint(body.transform.position + Vector3.up).y
+            - output.WorldToViewportPoint(body.transform.position - Vector3.up).y);
+
+        [UnityTest, Category("Task020")] public IEnumerator UncommittedDepthPlacementPreservesFramingInBothDirections()
+        {
+            coordinator.ApplyLook(new Vector2(150f, 0f), true, 0.02f);
+            yield return null; yield return null;
+            executor.AutomaticPhysicsSteps = false;
+            for (int direction = 0; direction < 2; direction++)
+            {
+                var originalMode = controller.CurrentDimension;
+                var originalCamera = coordinator.SelectedCamera;
+                var center = PlayerScreenCenter(); var height = PlayerScreenHeight();
+                Assert.That(controller.RequestToggle(), Is.EqualTo(DimensionRequestResult.Accepted));
+                executor.ProcessPhysicsStep(); Assert.That(executor.HasAppliedPhysics, Is.True);
+                yield return null; yield return null;
+                Assert.That(controller.CurrentDimension, Is.EqualTo(originalMode));
+                Assert.That(coordinator.SelectedCamera, Is.SameAs(originalCamera));
+                Assert.That(brain.IsBlending, Is.False, "No presentation switch before physics commits.");
+                Assert.That(Vector2.Distance(PlayerScreenCenter(), center), Is.LessThan(0.01f));
+                Assert.That(Mathf.Abs(PlayerScreenHeight() / height - 1f), Is.LessThan(0.03f));
+                Assert.That(originalCamera.Follow.position.x, Is.EqualTo(body.transform.position.x).Within(0.0001f));
+                for (int i = 0; i < 16 && controller.TransitionState == DimensionTransitionState.Transitioning; i++)
+                { yield return new WaitForFixedUpdate(); executor.ProcessPhysicsStep(); }
+                Assert.That(controller.LastTransitionResult, Is.EqualTo(DimensionRequestResult.Succeeded), executor.LastFailure);
+                yield return null; yield return null; yield return FinishBlend();
+                if (direction == 0)
+                {
+                    AssertSideAxes();
+                    Keys(Key.D);
+                    for (int i = 0; i < 180 && body.position.z < -0.35f; i++) yield return new WaitForFixedUpdate();
+                    Keys(); for (int i = 0; i < 12; i++) yield return new WaitForFixedUpdate();
+                    Assert.That(ground.State.SupportSurface.Id, Is.EqualTo("projection.demo.b"));
+                }
+            }
+            Assert.That(controller.CurrentDimension, Is.EqualTo(DimensionMode.Dimension3D));
+            Assert.That(body.position.x, Is.EqualTo(5f).Within(0.0001f));
+        }
+
+        [UnityTest, Category("Task017A")] public IEnumerator FailedPhysicsRestoresCompensatedCameraAndTrackingAnchor() => Interrupted(false);
+        [UnityTest, Category("Task017A")] public IEnumerator CancelledPhysicsRestoresCompensatedCameraAndTrackingAnchor() => Interrupted(true);
         private IEnumerator Interrupted(bool cancel)
         {
             executor.AutomaticPhysicsSteps = false;
             var sourceCamera = coordinator.SelectedCamera; var anchor = orbit.Follow.position;
             var position = body.position; var velocity = body.linearVelocity;
+            var center = PlayerScreenCenter(); var height = PlayerScreenHeight();
             Assert.That(controller.RequestToggle(), Is.EqualTo(DimensionRequestResult.Accepted));
             executor.ProcessPhysicsStep(); Assert.That(executor.HasAppliedPhysics, Is.True);
             yield return null; yield return null;
             Assert.That(coordinator.SelectedCamera, Is.SameAs(sourceCamera));
-            Assert.That(orbit.Follow.position, Is.EqualTo(anchor)); Assert.That(brain.IsBlending, Is.False);
+            Assert.That(orbit.Follow.position, Is.EqualTo(anchor + Vector3.right * (body.transform.position.x - anchor.x)));
+            Assert.That(brain.IsBlending, Is.False);
+            Assert.That(Vector2.Distance(PlayerScreenCenter(), center), Is.LessThan(0.01f));
+            Assert.That(Mathf.Abs(PlayerScreenHeight() / height - 1f), Is.LessThan(0.03f));
             var targetSupport = executor.CurrentPlan.TargetSupport;
             if (cancel) controller.CancelTransition();
             else { targetSupport.enabled = false; executor.ProcessPhysicsStep(); targetSupport.enabled = true; }
@@ -451,6 +495,11 @@ namespace DimensionTraveler.Tests
             Assert.That(controller.TransitionState, Is.EqualTo(DimensionTransitionState.Ready));
             yield return null; yield return null;
             Assert.That(coordinator.SelectedCamera, Is.SameAs(sourceCamera)); Assert.That(brain.IsBlending, Is.False);
+            // Normal tracking resumes after rollback, including tiny contact-settling changes.
+            Assert.That(Vector3.Distance(orbit.Follow.position, anchor), Is.LessThan(0.0001f));
+            Assert.That(Vector3.Distance(orbit.Follow.position, body.transform.position), Is.LessThan(0.0001f));
+            Assert.That(Vector2.Distance(PlayerScreenCenter(), center), Is.LessThan(0.01f));
+            Assert.That(Mathf.Abs(PlayerScreenHeight() / height - 1f), Is.LessThan(0.03f));
             // Rollback resets contact candidates. Retry still requires a real physics contact.
             for (int i = 0; i < 8 && !ground.IsGrounded; i++) yield return new WaitForFixedUpdate();
             Assert.That(ground.IsGrounded, Is.True);
@@ -460,7 +509,11 @@ namespace DimensionTraveler.Tests
 
         [UnityTest] public IEnumerator DisableRestoresOwnedSettingsAndReenableObservesCurrentDimension()
         {
-            yield return Toggle(); AssertSideAxes();
+            yield return Toggle(false);
+            Assert.That(brain.IsBlending, Is.True);
+            coordinator.enabled = false; yield return null;
+            coordinator.enabled = true;
+            yield return null; yield return null; yield return FinishBlend(); AssertSideAxes();
             var tuning = new UnityEditor.SerializedObject(coordinator);
             tuning.FindProperty("blendSeconds").floatValue = 0.55f;
             tuning.FindProperty("distance").floatValue = 100f;
