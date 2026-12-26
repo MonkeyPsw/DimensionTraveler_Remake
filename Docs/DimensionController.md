@@ -1,6 +1,6 @@
 # Dimension Controller — 차원 상태 및 전환 요청 관리
 
-Task 014부터의 구현 기록이다. Task 014 단계에서 실행 성공은 **테스트 실행 주체의 완료 확인**이며, 뒤의 Task 015~017에서 실제 위치, 물리, 카메라를 연결했다. 현재 카메라 연결 환경의 요청 제한은 **Task 017-A**, 전체 구성과 최종 통합 검증은 **Task 018**, 깊이 이동 시 카메라 보정과 최신 회귀 결과는 문서 끝의 **Task 020**을 따른다. 과거의 고정 쿨다운, Blend 중 재전환 허용 및 성공 확정 때만 수행하던 Warp 설명은 해당 단계의 기록이다.
+Task 014부터의 구현 기록이다. Task 014 단계에서 실행 성공은 **테스트 실행 주체의 완료 확인**이며, 뒤의 Task 015~017에서 실제 위치, 물리, 카메라를 연결했다. 현재 카메라 연결 환경의 요청 제한은 **Task 017-A**, 전체 구성과 최종 통합 검증은 **Task 018**, 깊이 이동 시 카메라 보정은 **Task 020**, 기본 3D 방향과 복귀 정책 및 최신 관련 검증은 문서 끝의 **Task 021**을 따른다. 과거의 고정 쿨다운, Blend 중 재전환 허용 및 성공 확정 때만 수행하던 Warp 설명은 해당 단계의 기록이다.
 
 ## 상태와 소유권
 
@@ -1040,3 +1040,108 @@ Console을 비우지 않고 시작 cursor=0/session=`72c016c2d8f24e78b5fb737d640
 6. 최종 2D 축/수평 및 수직 deadzone, 점프/착지와 실제 끝 낙하의 조작감, 원근 전환 중 지형과 플레이어의 가림을 확인한다. 체감상 문제가 남으면 위치, yaw/pitch, 이동 입력, 방향 및 발판 ID를 함께 기록한다.
 
 자동 검증은 현재 Windows Editor와 지원하는 정적 Box 지형/개발 씬 범위다. 다른 플랫폼/빌드, 복잡한 동적 지형 및 장시간 스트레스는 이번 결과에 포함하지 않는다.
+
+## Task 021 — 3D 기본 방향 및 복귀 정책
+
+### 기본 방향과 실제 좌표 근거
+
+기존 3D 기본값은 Yaw=-90도, Pitch=18도로, 수평 방향이 2D 카메라와 같았다. **새 3D 기본값은 Yaw=0도, Pitch=18도**다. 거리 7m와 수직 회전 제한 -10~45도, 수평 자유 회전은 유지했다. 2D의 오른쪽 +Z, 위 +Y, 전방 -X 및 Orthographic 축은 변경하지 않았다.
+
+여기서 “왼쪽 90도”는 **2D 카메라 위치(+X)에서 화면 왼쪽(-Z)으로 플레이어 주위를 도는 위치 변화**로 해석했다. Unity Yaw의 부호를 감으로 정하지 않고, 실제 Brain 출력에서 -90/0/-180도 후보를 비교했다. -90→0은 Yaw +90도이며, 카메라는 -Z 쪽에서 진행 방향 +Z를 바라본다. 반대 후보 -180도는 +Z 쪽에서 -Z를 바라보고 +X를 화면 왼쪽에 표시하므로 채택하지 않았다.
+
+| 후보 | 플레이어 기준 카메라 위치, 약 m | 수평 전방 | 화면 오른쪽 | 플레이어의 +Z 1m 투영 |
+| --- | --- | --- | --- | --- |
+| 기존 -90도 | (+6.657, +2.163, 0) | -X | +Z | viewport X≈0.577, 깊이≈7.000 |
+| **선택 0도** | (0, +2.163, -6.657) | +Z | +X | viewport X≈0.500, Y≈0.537, 깊이≈7.951 |
+| 반대 -180도 | (0, +2.163, +6.657) | -Z | -X | viewport Y≈0.451, 깊이≈6.049 |
+
+선택 방향에서는 +Z 진행이 화면 안쪽으로, 원본 깊이 +X가 화면 오른쪽으로 보인다. 같은 카메라에서 플레이어의 +X 1m는 viewport X≈0.577이다. Pitch=18도로 위에서 비스듬히 내려다보는 Perspective 시점이며, yaw까지 별도의 대각 각도로 비틀지 않았다. 개발 씬 저장 미리보기의 카메라 위치는 플레이어 초기 높이 2.5 기준 **(-5, 4.663, -8.907)**, 착지 후 실제 출력은 약 **(-5, 3.163, -8.907)**, Euler=(18, 0, 0)이다. 실제 출력에는 기존 추적 damping에 따른 작은 잔여 차이가 있다.
+
+[BeforeDirections.json](../Logs/Task021/BeforeDirections.json), [AfterDirections.json](../Logs/Task021/AfterDirections.json)에 후보별 축, 실제 카메라 위치, 플레이어와 원본 A/B/C의 투영 좌표를 보존했다. 이는 자동 좌표 검증이며 사람이 화면을 보고 평가한 결과는 아니다. A 시작점에서 B 중심의 viewport X≈1.063도 기록됐으므로, 현재 개발 씬의 모든 발판이 기본 화면에 동시에 들어온다고 주장하지 않는다.
+
+### 두 복귀 정책과 Inspector
+
+`Prototype_DimensionTransition`의 **Dimension Cameras → DimensionCameraCoordinator**에서 설정한다.
+
+| Inspector 필드 | 저장 기본값 및 적용 시점 |
+| --- | --- |
+| `Default Yaw` | 0도. 최초 초기화와 기본 시점 복귀의 수평 각도 |
+| `Default Pitch` | 18도. 기존 Min/Max Pitch 범위로 제한 |
+| `Return Policy` | **Keep Last View** 기본값. **Return To Default**로 비교 가능 |
+| `Distance`, `Minimum Pitch`, `Maximum Pitch`, `Blend Seconds` | 기존 7m, -10도, 45도, 0.35초 유지 |
+
+| 정책 | 구현과 장단점 |
+| --- | --- |
+| **KeepLastView, 기본값** | 기존 yaw/pitch 자체를 마지막 자유 회전 상태로 재사용한다. 2D에서는 Look을 무시하고, 3D 복귀 시 기존 각도로 Blend한다. 사용자가 관찰한 방향을 유지하지만 매 복귀의 구도가 일정하지 않을 수 있다. 별도 마지막 시점 복사본을 만들지 않았다. |
+| **ReturnToDefault** | 실제 2D→3D 성공 뒤 기본 yaw/pitch를 적용하고 그 시점으로 Blend한다. 복귀 구도가 일정하지만 사용자가 돌려 둔 시점은 초기화된다. 3D 진입 후 자유 회전은 계속 가능하다. |
+
+기본값과 실제 회전 상태를 분리했다. `FormerlySerializedAs("yaw"/"pitch")`로 기존 직렬화 각도 설정을 새 기본값 필드로 읽을 수 있게 했으며, 개발 씬은 명시적으로 Default Yaw=0으로 저장했다. 첫 초기화에만 기본값을 적용하므로 동일 Coordinator를 껐다 켜도 KeepLastView의 회전은 보존된다. 마지막 회전은 현재 컴포넌트 수명의 상태이며 게임 재시작용 저장 데이터는 아니다.
+
+Play 중 설정만 바꿔 정책을 비교할 수 있다. 기본값을 편집해도 현재 3D 시점을 즉시 강제 회전시키지 않으며, ReturnToDefault의 다음 성공 복귀에 적용한다. 비교 설정은 전환이나 Blend가 진행되지 않는 상태에서 바꾼다. Play 중 변경은 종료하면 되돌아가므로 저장 기본값을 바꾸려면 정지한 상태에서 편집한다. 별도 디버그 UI는 추가하지 않았다.
+
+### 이동 기준, 물리 성공 및 복구와의 관계
+
+Controller/물리 실행기/위치 배치/충돌 예외 코드는 수정하지 않았다. Coordinator는 기존의 커밋된 차원과 선택 카메라를 관찰한다. ReturnToDefault라도 미확정 배치 중에는 저장한 자유 회전 각도를 바꾸지 않으므로 실패/취소는 원래 각도와 카메라를 유지한다.
+
+물리 실행기는 속도 재해석 결과를 **배치 단계에서 미리 계산해 실제 접촉 확인 후 커밋**한다. 따라서 ReturnToDefault의 2D→3D 속도 계산에는 기본 Yaw의 목표 right를 사용하되, 이 계산만으로 실제 yaw/pitch를 바꾸지는 않는다. 실제 성공 뒤 Update와 Motor보다 앞선 FixedUpdate에서 기본 각도와 안정된 이동 reference를 맞춘다. 여러 FixedUpdate가 연속 실행돼도 이동이 재개될 때 이전 Yaw를 쓰지 않게 한 것이다. 새로운 차원 상태머신이나 물리 완료 이벤트는 추가하지 않았다.
+
+기본 Yaw=0에서 실제 입력 검증 결과는 **W=+Z, S=-Z, D=+X, A=-X**다. 자유 회전하면 기존 PlayerMotor의 수평 카메라 기준 계산에 따라 갱신된다. 2D A/D=월드 -Z/+Z는 유지한다. 이동 기준은 Main Camera의 중간 Blend 회전과 계속 분리돼 있다. 기본 복귀 계측에서 Yaw 45→0으로 의도된 목표 기준 변경은 한 번 발생했지만, 그 뒤 실제 Blend 출력 구간에서는 기준 회전 성분 변화 측정값이 0이었다. KeepLastView와 두 원본 깊이 복귀에서도 Blend 중 기준 변화는 0이었다. [BlendMovementBasis.json](../Logs/Task021/BlendMovementBasis.json)을 참고한다.
+
+### 90도 시점 변경에서 발견한 Blend 회귀 및 최소 설정 보완
+
+방향만 변경한 첫 관련 실행은 **51/53 통과**, 기존 `SuccessfulPhysicsBlendsRealPoseThenSettlesToExactSideAxes`의 기본/회전 2개가 실패했다. 직선 위치 보간이 90도 이상 떨어진 카메라 사이를 잇는 동안 카메라가 플레이어에게 가까워져, 투영 모드 변경에서 높이가 약 **29.35%/40.73%** 급변했다. 기존 8% Assert를 완화하거나 제거하지 않았다.
+
+설치된 Cinemachine 6.7.0의 `CinemachineCamera.md`, `ControllingAndCustomizingBlends.md`와 `CameraState.InterpolatePosition`을 확인하고, **3D Orbit Camera의 Blend Hint에 Spherical Position** 하나를 설정했다. 이는 기존 Tracking/LookAt 대상 주위를 구면 경로로 보간하는 기본 기능이며 양방향 Blend에 적용된다. 별도 보간 코드, Lens 애니메이션, 카메라 충돌 처리나 새 전환 시스템을 만들지 않았다. EaseInOut과 0.35초, 실제 Brain 기반 요청 Gate는 유지한다. [SphericalSceneChanges.json](../Logs/Task021/SphericalSceneChanges.json)에서 이 설정 변경 당시 다른 50개 컴포넌트가 동일했음을 확인했다.
+
+같은 시작 위치/속도/Yaw/Pitch에서 직선과 구면 Blend를 별도 계측했다. 다음은 **전체 전환 구간의 최대 인접 Brain 출력 프레임 높이 변화 절댓값**이며 체감 품질이나 픽셀 가림 평가가 아니다.
+
+| 조건 | 직선 Blend | Spherical Position |
+| --- | --- | --- |
+| A 기본 Yaw=0, 3D→2D | 29.349% | **0.084%** |
+| A 회전 Yaw=18, 3D→2D | 40.729% | **0.110%** |
+| B 복귀, 마지막 Yaw=18 유지 | 68.733% | **0.118%** |
+| C 복귀, 마지막 Yaw=18 유지 | 68.672% | **0.108%** |
+| B 복귀, 마지막 Yaw=45 → 기본0 | 41.555% | **0.078%** |
+
+모든 비교 조건의 초기 위치/속도/각도는 같고, 프레임 수는 실제 스케줄에 따라 다르다. Task 020의 미확정 깊이 배치 구간은 개선 후에도 중심 거리 0~약 6e-8, 높이 변화 측정값 0%였다. 약 5m/10m 월드 Warp는 정상적인 깊이 좌표 보정으로 유지된다. 기존 FOV=55도, Size=3.65, 거리=7m는 바꾸지 않았다. [Linear.json](../Logs/Task021/Linear.json), [Spherical.json](../Logs/Task021/Spherical.json), [FramingComparison.json](../Logs/Task021/FramingComparison.json)이 근거다. Task 020의 수치는 당시의 작은 각도와 직선 경로 결과로 보존한다.
+
+### 관련 테스트 및 검증 범위
+
+수정 전 관련 테스트는 **49/49 통과, 47.94초**였다. 핵심 신규 테스트는 다음 **4개**이며 모두 기존 CameraScene fixture를 재사용한다.
+
+1. `DefaultThreeDViewShowsForwardProgressAndUsesCameraRelativeWasd`: 저장 기본 시점, +Z/+X 투영 방향, 실제 WASD 속도 방향과 접지 유지.
+2. `KeepLastViewPreservesOrbitAcrossReturnsAndCoordinatorReenable`: 자유 회전의 Yaw/Pitch, 다른 기본값 편집에도 마지막 시점 유지, 두 차례 왕복과 재활성화.
+3. `DefaultReturnUsesConfiguredAnglesAndTargetVelocityBeforeTheBlend`: Inspector 기본값 30도/20도 복귀, 미확정 각도 보존, 실제 속도 커밋과 목표 이동 기준, Blend Gate와 이후 자유 회전 및 재복귀.
+4. `DefaultReturnFailureAndCancellationKeepTheRetainedOrbitAndSideCamera`: 2D→3D 실패 및 취소의 물리 스냅샷/시점/프레이밍 복구와 재요청 가능.
+
+기존의 특정 방향을 전제로 한 이동 테스트 2개는 목표 Yaw=0, 경계 왕복 테스트 1개는 Yaw=-90을 명시했다. 기본값에 우연히 의존하던 준비만 고쳤고 기존 Assert를 약하게 바꾸지 않았다. 2D 축, 자유 회전 제한, 반대 입력, 속도 재해석, Task 017-A Gate/비활성화/중단, Task 020 양방향 미확정 보정 및 실패/취소는 기존 사례를 재사용했다. A/B 및 B/C 경계는 기존 카메라 연동 왕복 테스트에서 확인했다.
+
+최종 관련 실행은 **53/53 통과, 56.65초**, EditMode 카메라 수학 22개와 PlayMode 카메라 씬 31개다. ID=`73cd13c528424624b529d9d8b2ff88ec`. 실패/건너뜀/불확정 0개다. [BaselineCameraResults.json](../Logs/Task021/BaselineCameraResults.json), [CameraResultsAttempt1.json](../Logs/Task021/CameraResultsAttempt1.json), [CameraResultsFinal.json](../Logs/Task021/CameraResultsFinal.json)에 전후 결과와 최초 회귀 실패를 보존했다.
+
+초기 씬 설정 도구의 폐기된 API 호출을 수정하는 동안 잘못된 설정으로 시작한 실행 1회는 취소했다. 그 뒤 씬 저장 완료를 확인하고 위 관련 실행을 진행했다. 해당 도구는 Assets 밖에 있으며 Runtime에 계측 코드를 넣지 않았다.
+
+이번 작업은 소규모 카메라 변경이므로 전체 테스트는 실행하지 않았다. 기존 729개 전체 통과는 **Task 020의 기준 결과**이며 이번 작업의 전체 통과 결과로 표현하지 않는다. 신규 4개를 포함한 전체 등록 수와 최종 Console 및 파일 범위 검사는 아래 마무리 기록을 따른다. PR 최종 준비 때 전체 회귀 실행이 필요하다.
+
+### 직접 플레이 비교와 기획 원칙
+
+1. 개발 씬을 열고 Dimension Cameras의 Return Policy가 Keep Last View인지 확인한다. Default Yaw=0, Default Pitch=18, 거리=7을 두고 Play한다.
+2. A에 착지한 뒤 +Z가 화면 안쪽으로 이어지고 +X 깊이가 화면 오른쪽으로 구분되는지 살핀다. WASD와 자유 회전으로 이동 기준이 시점에 맞게 바뀌는지 확인한다.
+3. E로 2D 진입 후 B 중앙으로 이동하고 3D 복귀한다. 처음 기본 방향이 유지되는지 본다. 마우스로 수평 및 수직 시점을 바꾸고 2D를 다녀온 뒤 마지막 각도로 돌아오는지 비교한다.
+4. 2D에서 전환/Blend가 끝난 상태로 Return Policy를 Return To Default로 바꾼다. 3D로 돌아올 때 기본 시점으로 Blend하는지 확인한다. 다시 자유 회전한 뒤 왕복해도 기본 각도로 돌아와야 한다.
+5. 두 정책에서 이동 중 복귀와 반대 입력, E 유지 및 Blend 종료 직후 새 누름, A/B 및 B/C 경계 왕복을 비교한다. 카메라 구면 경로의 자연스러움, 배경 시차, 플레이어 시인성과 조작 방향의 직관성을 직접 평가한다. Play 중 변경을 씬에 저장하지 않는다.
+
+**추천 기본 정책은 KeepLastView**다. 사용자가 공간을 관찰한 방향을 존중하며, 일관된 복귀 구도가 필요한 경우 ReturnToDefault로 비교한다. 필수 공간 퍼즐의 정답을 특정 자유 회전 각도에 숨기거나, 필수 풀이에 카메라 회전을 강요하지 않는다는 원칙을 따른다. 기본 시점에서 필요한 정보가 읽히도록 향후 레벨과 퍼즐을 설계하며, 이번에는 실제 퍼즐을 구현하지 않았다.
+
+남은 범위는 사람의 조작감/구면 경로 품질 확인과 PR 전 전체 회귀다. 원근 투영 방식 자체의 차이, 화면 밖 지형 및 배경 가림은 여전히 별도 평가 대상이다. 자동 좌표와 입력 검증을 사람의 직접 플레이 완료로 간주하지 않는다.
+
+### 최종 파일 및 Editor 확인
+
+변경 파일은 **DimensionCameraCoordinator.cs, Prototype_DimensionTransition.unity, DimensionCameraSceneTests.cs, 이 문서**의 4개다. 시작 해시 266개 중 나머지 262개는 동일하며 Assets/Docs/ProjectSettings/Packages 파일 추가 및 삭제는 0개다. PlayerMotor, GroundDetector, World Projection, 위치 정렬, 물리 실행기 및 충돌 예외 코드는 동일하다. Task 020 Warp 구간과 Task 017-A 요청 Gate 구간의 소스, 기존 카메라 Assert와 과거 문서 본문도 보존했다. Git 작업은 수행하지 않았다.
+
+씬의 동작 관련 변경은 기본 각도/정책, Main/3D 카메라 및 이동 기준의 미리보기 Transform, 3D 카메라의 Spherical Position 설정이다. 저장 과정에서 Cinemachine의 측면 카메라 `m_StreamingVersion`이 0→20241001로 자동 갱신됐고, 해당 컴포넌트는 이 메타데이터 한 줄 외에 동일하다. 출력 Main Camera에 따라 기록됐던 파생 Lens 값은 기존 저장값으로 복원해 출력 Camera 컴포넌트 전체가 시작 파일과 같음을 확인했다. 지형과 플레이어 설정, 측면 카메라 축/거리/Lens/deadzone은 변경하지 않았다. [ChangeAudit.json](../Logs/Task021/ChangeAudit.json)에 원본 테스트 대응과 씬 객체별 검사 결과를 기록했다.
+
+현재 테스트 등록 수는 **733개, EditMode 353개/PlayMode 380개**다. 기존 729개의 fullName 누락/이름 변경은 없고 새 4개만 추가됐다. 이는 실행 없는 목록 검사이며, 이번 실제 통과 결과는 위 관련 **53/53**이다.
+
+최종 Console은 **오류 0개, 경고 0개, compilationFailed=false**다. Console을 비우지 않고 시작 cursor=30/session=`72c016c2d8f24e78b5fb737d6403fb75` 이후 기록을 확인했다. [ConsoleSinceStart.json](../Logs/Task021/ConsoleSinceStart.json), [ConsoleFinalStatus.json](../Logs/Task021/ConsoleFinalStatus.json)이 근거다.
+
+최종 상태는 PlayMode 정지, sceneDirty=false, autoTick=false, runInBackground=false다. Camera/Brain/Coordinator 각 1개와 CinemachineCamera 2개를 유지하며 활성 요청, 소유 예외, 생성 Projection 잔존 및 프로젝트 물리/Brain 구독은 0개다. [FinalResources.json](../Logs/Task021/FinalResources.json), [EditorFinal.json](../Logs/Task021/EditorFinal.json)에 기록했다. 사용한 설치 Pipeline 문서는 `commands/scripts.md`, `commands/build-and-compilation.md`, `commands/scenes.md`, `commands/editor-lifecycle-and-observability.md`, `commands/runtime.md`다. 새 계측/설정 도구와 결과는 Assets 밖 로컬 `Logs/Task021/`에 보존했다.

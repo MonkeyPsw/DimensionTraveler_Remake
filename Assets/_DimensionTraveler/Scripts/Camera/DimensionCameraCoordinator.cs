@@ -3,6 +3,7 @@ using DimensionTraveler.Input;
 using DimensionTraveler.Player;
 using Unity.Cinemachine;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace DimensionTraveler.Cameras
 {
@@ -10,6 +11,8 @@ namespace DimensionTraveler.Cameras
     [DisallowMultipleComponent, DefaultExecutionOrder(-50)]
     public sealed class DimensionCameraCoordinator : MonoBehaviour, IDimensionVelocityPolicy, IDimensionTransitionRequestGate
     {
+        public enum ThreeDReturnPolicy { KeepLastView, ReturnToDefault }
+
         [SerializeField] private DimensionController controller;
         [SerializeField] private PlayerMotor motor;
         [SerializeField] private InputReader inputReader;
@@ -21,8 +24,11 @@ namespace DimensionTraveler.Cameras
         [SerializeField] private Transform twoDFollowTarget;
         [SerializeField] private Transform movementReference;
         [SerializeField, Min(0f)] private float blendSeconds = 0.35f;
-        [SerializeField] private float yaw = -90f;
-        [SerializeField] private float pitch = 18f;
+        [Tooltip("Initial 3D yaw. Zero looks along world +Z from the -Z side of the player.")]
+        [SerializeField, FormerlySerializedAs("yaw")] private float defaultYaw = 0f;
+        [SerializeField, FormerlySerializedAs("pitch")] private float defaultPitch = 18f;
+        [Tooltip("Keep the last orbit, or return to the default angles after a successful 2D to 3D transition.")]
+        [SerializeField] private ThreeDReturnPolicy returnPolicy = ThreeDReturnPolicy.KeepLastView;
         [SerializeField] private float minimumPitch = -10f;
         [SerializeField] private float maximumPitch = 45f;
         [SerializeField, Min(0f)] private float pointerSensitivity = 0.12f;
@@ -38,6 +44,8 @@ namespace DimensionTraveler.Cameras
         private bool awaitingBrainUpdate;
         private DimensionPhysicsTransition physicsTransition;
         private bool compensatingPhysicalDepth;
+        private float yaw, pitch;
+        private bool orbitInitialized;
 
         public bool IsAvailable => isActiveAndEnabled && ownsSettings;
         public CinemachineCamera SelectedCamera => selected;
@@ -74,6 +82,7 @@ namespace DimensionTraveler.Cameras
             ownsSettings = true;
             physicsTransition = controller.GetComponent<DimensionPhysicsTransition>();
             compensatingPhysicalDepth = false;
+            if (!orbitInitialized) { ApplyDefaultOrbit(); orbitInitialized = true; }
             controller.SetRequestGate(this);
             CinemachineCore.CameraUpdatedEvent.AddListener(OnBrainUpdated);
             motor.MovementCamera = movementReference;
@@ -87,6 +96,7 @@ namespace DimensionTraveler.Cameras
         {
             minimumPitch = Mathf.Clamp(minimumPitch, -80f, 80f);
             maximumPitch = Mathf.Clamp(maximumPitch, minimumPitch, 80f);
+            defaultPitch = Mathf.Clamp(defaultPitch, minimumPitch, maximumPitch);
             pitch = Mathf.Clamp(pitch, minimumPitch, maximumPitch);
             minimumDistance = Mathf.Max(0.1f, minimumDistance);
             maximumDistance = Mathf.Max(minimumDistance, maximumDistance);
@@ -98,10 +108,33 @@ namespace DimensionTraveler.Cameras
         {
             if (!IsAvailable) return;
             brain.DefaultBlend = new CinemachineBlendDefinition(CinemachineBlendDefinition.Styles.EaseInOut, Mathf.Max(0f, blendSeconds));
+            SynchronizeReturnOrientation();
             if (inputReader != null) ApplyLook(inputReader.LookInput, inputReader.LookIsPointerDelta, Time.unscaledDeltaTime);
             UpdateOrientation();
             SynchronizePhysicalDepth();
             SynchronizeCamera();
+        }
+
+        private void FixedUpdate()
+        {
+            // Also cover consecutive physics steps before the next rendered frame.
+            // This component runs before PlayerMotor, so resumed movement uses the target yaw.
+            if (IsAvailable) SynchronizeReturnOrientation();
+        }
+
+        private void ApplyDefaultOrbit()
+        {
+            yaw = defaultYaw;
+            pitch = Mathf.Clamp(defaultPitch, minimumPitch, maximumPitch);
+        }
+
+        private void SynchronizeReturnOrientation()
+        {
+            if (returnPolicy != ThreeDReturnPolicy.ReturnToDefault || selected != twoDCamera
+                || controller.CurrentDimension != DimensionMode.Dimension3D) return;
+            // Observe the committed dimension only; failures and cancellations retain the orbit.
+            ApplyDefaultOrbit();
+            UpdateOrientation();
         }
 
         public void ApplyLook(Vector2 input, bool pointerDelta, float deltaTime)
@@ -185,7 +218,11 @@ namespace DimensionTraveler.Cameras
 
         public Vector3 ReinterpretVelocity(DimensionTransition transition, Vector3 velocity, float maximumSpeed)
         {
-            return DimensionTransitionVelocity.Reinterpret(velocity, transition.Target, movementReference.rotation, maximumSpeed);
+            // The executor captures this intent during placement. Preview the incoming yaw
+            // without resetting the retained orbit before physics has actually succeeded.
+            var rotation = transition.Target == DimensionMode.Dimension3D && returnPolicy == ThreeDReturnPolicy.ReturnToDefault
+                ? Quaternion.Euler(0f, defaultYaw, 0f) : movementReference.rotation;
+            return DimensionTransitionVelocity.Reinterpret(velocity, transition.Target, rotation, maximumSpeed);
         }
 
         private void OnDisable()

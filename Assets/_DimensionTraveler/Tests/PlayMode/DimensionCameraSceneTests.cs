@@ -35,6 +35,16 @@ namespace DimensionTraveler.Tests
 
         private T One<T>() where T : Component => scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<T>()).Single();
         private void Keys(params Key[] keys) { InputSystem.QueueStateEvent(keyboard, new KeyboardState(keys)); InputSystem.Update(); }
+        private void LookAtYaw(float yaw) => coordinator.ApplyLook(
+            new Vector2(Mathf.DeltaAngle(coordinator.OrbitAngles.x, yaw) / 0.12f, 0f), true, 0.02f);
+        private void ConfigureReturn(DimensionCameraCoordinator.ThreeDReturnPolicy policy, float yaw, float pitch)
+        {
+            var settings = new UnityEditor.SerializedObject(coordinator);
+            settings.FindProperty("returnPolicy").enumValueIndex = (int)policy;
+            settings.FindProperty("defaultYaw").floatValue = yaw;
+            settings.FindProperty("defaultPitch").floatValue = pitch;
+            settings.ApplyModifiedPropertiesWithoutUndo();
+        }
         [UnitySetUp] public IEnumerator SetUp()
         {
             inputScope = new SimulatedInputSettingsScope();
@@ -179,7 +189,7 @@ namespace DimensionTraveler.Tests
 
         [UnityTest] public IEnumerator MovementUsesStableTargetBasisDuringBlendAndOppositeInputDecelerates()
         {
-            coordinator.ApplyLook(new Vector2(750f, 0f), true, 0.02f); // yaw -90 -> 0, target right = +X.
+            LookAtYaw(0f); // Explicit target right = +X, independent of the scene's default yaw.
             yield return Toggle();
             Keys(Key.D); yield return new WaitForSeconds(0.12f);
             Assert.That(body.linearVelocity.z, Is.GreaterThan(0f));
@@ -210,7 +220,7 @@ namespace DimensionTraveler.Tests
 
         [UnityTest] public IEnumerator TwoDInputStaysOnWorldZWhileTheOutputCameraIsStillRotating()
         {
-            coordinator.ApplyLook(new Vector2(750f, 0f), true, 0.02f);
+            LookAtYaw(0f);
             yield return Toggle(false);
             Assert.That(brain.IsBlending, Is.True);
             Keys(Key.D); yield return null;
@@ -384,6 +394,7 @@ namespace DimensionTraveler.Tests
 
         [UnityTest] public IEnumerator ActiveCameraAndVelocityPolicyPreserveBothBoundaryTransitions()
         {
+            LookAtYaw(-90f); // This boundary traversal uses A/D along world Z in 3D as well.
             yield return Toggle();
             for (int boundary = 0; boundary < 2; boundary++)
             {
@@ -538,6 +549,130 @@ namespace DimensionTraveler.Tests
             coordinator.enabled = false;
             Assert.That(brain.DefaultBlend.Time, Is.EqualTo(0.8f));
             }
+
+        [UnityTest, Category("Task021")] public IEnumerator DefaultThreeDViewShowsForwardProgressAndUsesCameraRelativeWasd()
+        {
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(coordinator.OrbitAngles.x, 0f)), Is.LessThan(0.0001f));
+            Assert.That(coordinator.OrbitAngles.y, Is.EqualTo(18f));
+            Assert.That(orbit.GetComponent<CinemachinePositionComposer>().CameraDistance, Is.EqualTo(7f));
+            var settings = new UnityEditor.SerializedObject(coordinator);
+            Assert.That(settings.FindProperty("returnPolicy").enumValueIndex,
+                Is.EqualTo((int)DimensionCameraCoordinator.ThreeDReturnPolicy.KeepLastView));
+            var relative = output.transform.position - body.transform.position;
+            Assert.That(relative.z, Is.LessThan(-6f)); Assert.That(relative.y, Is.GreaterThan(2f));
+            Assert.That(Mathf.Abs(relative.x), Is.LessThan(0.001f));
+            var center = output.WorldToViewportPoint(body.transform.position);
+            Assert.That(output.WorldToViewportPoint(body.transform.position + Vector3.forward).z, Is.GreaterThan(center.z));
+            Assert.That(output.WorldToViewportPoint(body.transform.position + Vector3.right).x, Is.GreaterThan(center.x));
+            var keys = new[] { Key.W, Key.S, Key.D, Key.A };
+            var expected = new[] { Vector3.forward, Vector3.back, Vector3.right, Vector3.left };
+            for (int direction = 0; direction < keys.Length; direction++)
+            {
+                Keys(keys[direction]);
+                for (int i = 0; i < 4; i++) yield return new WaitForFixedUpdate();
+                var velocity = Vector3.ProjectOnPlane(body.linearVelocity, Vector3.up);
+                Assert.That(velocity.magnitude, Is.GreaterThan(0.5f));
+                Assert.That(Vector3.Dot(velocity.normalized, expected[direction]), Is.GreaterThan(0.99f), keys[direction].ToString());
+                Keys(); for (int i = 0; i < 8; i++) yield return new WaitForFixedUpdate();
+                Assert.That(ground.IsGrounded, Is.True);
+            }
+        }
+
+        [UnityTest, Category("Task021")] public IEnumerator KeepLastViewPreservesOrbitAcrossReturnsAndCoordinatorReenable()
+        {
+            coordinator.ApplyLook(new Vector2(250f, 50f), true, 0.02f);
+            var retained = coordinator.OrbitAngles;
+            for (int cycle = 0; cycle < 2; cycle++)
+            {
+                yield return Toggle(); AssertSideAxes();
+                ConfigureReturn(DimensionCameraCoordinator.ThreeDReturnPolicy.KeepLastView, 70f, 24f);
+                coordinator.ApplyLook(Vector2.one * 1000f, true, 0.02f);
+                Assert.That(coordinator.OrbitAngles, Is.EqualTo(retained));
+                yield return Toggle();
+                Assert.That(coordinator.OrbitAngles, Is.EqualTo(retained));
+                Assert.That(Quaternion.Angle(output.transform.rotation, Quaternion.Euler(retained.y, retained.x, 0f)), Is.LessThan(0.001f));
+                coordinator.enabled = false; yield return null; coordinator.enabled = true;
+                yield return null; yield return null; yield return FinishBlend();
+                Assert.That(coordinator.OrbitAngles, Is.EqualTo(retained));
+                Assert.That(motor.MovementCamera, Is.SameAs(coordinator.MovementReference));
+            }
+        }
+
+        [UnityTest, Category("Task021")] public IEnumerator DefaultReturnUsesConfiguredAnglesAndTargetVelocityBeforeTheBlend()
+        {
+            coordinator.ApplyLook(new Vector2(-375f, 50f), true, 0.02f);
+            var retained = coordinator.OrbitAngles;
+            yield return Toggle(); AssertSideAxes();
+            ConfigureReturn(DimensionCameraCoordinator.ThreeDReturnPolicy.ReturnToDefault, 30f, 20f);
+            Keys(Key.D); for (int i = 0; i < 4; i++) yield return new WaitForFixedUpdate();
+            executor.AutomaticPhysicsSteps = false;
+            Assert.That(controller.RequestToggle(), Is.EqualTo(DimensionRequestResult.Accepted));
+            float sourceSpeed = body.linearVelocity.z;
+            Assert.That(sourceSpeed, Is.GreaterThan(0.5f));
+            executor.ProcessPhysicsStep();
+            Assert.That(executor.HasAppliedPhysics, Is.True);
+            Assert.That(coordinator.OrbitAngles, Is.EqualTo(retained), "A provisional placement must not reset the retained orbit.");
+            yield return null; yield return null;
+            Assert.That(coordinator.SelectedCamera, Is.SameAs(side)); Assert.That(brain.IsBlending, Is.False);
+            for (int i = 0; i < 16 && controller.TransitionState == DimensionTransitionState.Transitioning; i++)
+            { yield return new WaitForFixedUpdate(); executor.ProcessPhysicsStep(); }
+            Assert.That(controller.LastTransitionResult, Is.EqualTo(DimensionRequestResult.Succeeded), executor.LastFailure);
+            var expected = Quaternion.Euler(0f, 30f, 0f) * Vector3.right * sourceSpeed;
+            Assert.That(body.linearVelocity.x, Is.EqualTo(expected.x).Within(0.0001f));
+            Assert.That(body.linearVelocity.z, Is.EqualTo(expected.z).Within(0.0001f));
+            executor.AutomaticPhysicsSteps = true;
+            yield return new WaitForFixedUpdate();
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(coordinator.OrbitAngles.x, 30f)), Is.LessThan(0.0001f));
+            Assert.That(coordinator.OrbitAngles.y, Is.EqualTo(20f));
+            Assert.That(Vector3.Dot(coordinator.MovementReference.right, expected.normalized), Is.GreaterThan(0.99999f));
+            Assert.That(Vector3.Dot(Vector3.ProjectOnPlane(body.linearVelocity, Vector3.up).normalized, expected.normalized), Is.GreaterThan(0.99f));
+            Keys(); yield return null; yield return null;
+            Assert.That(brain.IsBlending, Is.True);
+            Assert.That(Quaternion.Angle(orbit.transform.rotation, Quaternion.Euler(20f, 30f, 0f)), Is.LessThan(0.001f));
+            Assert.That(controller.RequestToggle(), Is.EqualTo(DimensionRequestResult.Cooldown));
+            var basis = coordinator.MovementReference.rotation;
+            while (brain.IsBlending)
+            {
+                Assert.That(Quaternion.Angle(coordinator.MovementReference.rotation, basis), Is.LessThan(0.0001f));
+                yield return null;
+            }
+            coordinator.ApplyLook(new Vector2(150f, -20f), true, 0.02f);
+            Assert.That(Quaternion.Angle(coordinator.MovementReference.rotation, basis), Is.GreaterThan(1f));
+            yield return Toggle(); yield return Toggle();
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(coordinator.OrbitAngles.x, 30f)), Is.LessThan(0.0001f));
+            Assert.That(coordinator.OrbitAngles.y, Is.EqualTo(20f));
+        }
+
+        [UnityTest, Category("Task021")] public IEnumerator DefaultReturnFailureAndCancellationKeepTheRetainedOrbitAndSideCamera()
+        {
+            coordinator.ApplyLook(new Vector2(250f, 50f), true, 0.02f);
+            var retained = coordinator.OrbitAngles;
+            yield return Toggle(); AssertSideAxes();
+            ConfigureReturn(DimensionCameraCoordinator.ThreeDReturnPolicy.ReturnToDefault, -40f, 25f);
+            executor.AutomaticPhysicsSteps = false;
+            foreach (bool cancel in new[] { false, true })
+            {
+                var position = body.position; var velocity = body.linearVelocity;
+                var center = PlayerScreenCenter(); var height = PlayerScreenHeight();
+                Assert.That(controller.RequestToggle(), Is.EqualTo(DimensionRequestResult.Accepted));
+                executor.ProcessPhysicsStep(); Assert.That(executor.HasAppliedPhysics, Is.True);
+                yield return null; yield return null;
+                Assert.That(coordinator.OrbitAngles, Is.EqualTo(retained));
+                var support = executor.CurrentPlan.TargetSupport;
+                if (cancel) controller.CancelTransition();
+                else { support.enabled = false; executor.ProcessPhysicsStep(); support.enabled = true; }
+                Assert.That(controller.LastTransitionResult, Is.EqualTo(cancel ? DimensionRequestResult.Cancelled : DimensionRequestResult.ExecutionFailed));
+                Assert.That(body.position, Is.EqualTo(position)); Assert.That(body.linearVelocity, Is.EqualTo(velocity));
+                yield return null; yield return null;
+                Assert.That(coordinator.OrbitAngles, Is.EqualTo(retained));
+                Assert.That(coordinator.SelectedCamera, Is.SameAs(side)); Assert.That(brain.IsBlending, Is.False);
+                Assert.That(Vector2.Distance(PlayerScreenCenter(), center), Is.LessThan(0.01f));
+                Assert.That(Mathf.Abs(PlayerScreenHeight() / height - 1f), Is.LessThan(0.03f));
+                Assert.That(coordinator.IsBlockingRequests, Is.False); AssertSideAxes();
+                for (int i = 0; i < 8 && !ground.IsGrounded; i++) yield return new WaitForFixedUpdate();
+                Assert.That(controller.CanToggle, Is.True);
+            }
+        }
 
         [UnityTearDown] public IEnumerator TearDown()
         {
