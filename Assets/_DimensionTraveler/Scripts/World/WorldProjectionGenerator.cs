@@ -26,8 +26,32 @@ namespace DimensionTraveler.World
         private Transform generatedRoot;
         private bool collisionsEnabled;
         private ProjectionContactFilter contactFilter;
+        private int collisionUsers;
+        private bool collisionsBeforeUsers;
 
-        // Registration is scoped to this generator and released by the development setup owner.
+        private sealed class CollisionLease : IDisposable
+        {
+            private WorldProjectionGenerator owner;
+            internal CollisionLease(WorldProjectionGenerator value) { owner = value; }
+            public void Dispose()
+            {
+                var previous = owner;
+                owner = null;
+                if (previous != null && --previous.collisionUsers == 0)
+                    previous.SetProjectionCollisionsEnabled(previous.collisionsBeforeUsers);
+            }
+        }
+
+        // Keep representations usable for other 2D players when one player returns to 3D.
+        internal IDisposable AcquireProjectionCollisions()
+        {
+            if (collisionUsers == 0) collisionsBeforeUsers = collisionsEnabled;
+            if (!SetProjectionCollisionsEnabled(true)) throw new InvalidOperationException("Projection collisions unavailable.");
+            collisionUsers++;
+            return new CollisionLease(this);
+        }
+
+        // Registration is scoped to this generator and released by its player setup/transition owner.
         internal IDisposable RegisterProjectionPlayer(Rigidbody body)
         {
             if (contactFilter == null) contactFilter = new ProjectionContactFilter(this);
@@ -56,7 +80,7 @@ namespace DimensionTraveler.World
 
         private void OnEnable()
         {
-            collisionsEnabled = false;
+            collisionsEnabled = collisionUsers > 0;
             if (Application.IsPlaying(gameObject)) RefreshProjections();
         }
 
@@ -187,6 +211,7 @@ namespace DimensionTraveler.World
 
         public bool SetProjectionCollisionsEnabled(bool enabled)
         {
+            if (!enabled && collisionUsers > 0) return false;
             if (enabled && (!isActiveAndEnabled || LayerMask.NameToLayer(CollisionLayerName) < 0))
                 return false;
             PruneInvalidSources();

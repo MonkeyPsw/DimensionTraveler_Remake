@@ -1,5 +1,7 @@
 # World Projection — 원본 지형과 투영 데이터
 
+Task 016은 기존 플레이어별 필터를 ProjectionPlayerCollisionMode로 재사용해 실제 물리 차원 전환을 연결했다. Runtime 플레이어별 충돌 사용권을 보유하므로 한 플레이어의 3D 복귀가 다른 2D 플레이어의 표현을 끄지 않는다. 따라서 생성기의 CollisionsEnabled만으로 현재 게임 차원을 판단하지 않는다. 실제 전환 플레이어는 실측한 우선순위 63을 사용하고 기존 개발용/생성 표현의 64는 유지한다. [DimensionController.md의 Task 016 절](DimensionController.md#task-016--실제-물리-차원-전환-및-중첩-예외)에 원자성, 중첩 예외와 엔진 경계값 계측을 설명했다. 아래는 기존 Task의 설계/검증 이력이다.
+
 현재 개발 단계는 5-4 World Projection이다. Task 010의 식별/데이터, Task 011의 별도 BoxCollider 생성에 Task 012의 GroundDetector 투영 접촉과 개발용 플레이 환경을 연결했고, Task 012-B에서 내부 경계 접촉 보정을 추가했다. Task 013에서는 현재 지원 범위의 통합 검증을 완료했다. 다음은 5-5 Dimension Controller이며, 연동 전 결정할 정책은 마지막 절에 정리한다. 기존 설계와 실행 이력은 유지한다.
 
 기준은 Unity 6000.7.0f1의 현재 C# 코드와 씬 설정이다. Task 010~011 검증 절의 수치/Console은 당시 기록이며, Task 012에서 실제 실행한 결과는 뒤의 별도 절에 기록한다.

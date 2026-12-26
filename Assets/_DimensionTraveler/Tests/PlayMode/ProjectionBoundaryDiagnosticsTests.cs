@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using DimensionTraveler.Grounding;
@@ -16,8 +15,8 @@ using Object = UnityEngine.Object;
 
 namespace DimensionTraveler.Tests
 {
-    // Characterization of the reported defect, not a claim that seam lift is desired behavior.
-    // These tests retain the present failure mechanism until a separately authorized fix replaces it.
+    // Deliberately uncorrected controls retain the pre-fix mechanism for comparison.
+    // Corrected seam/wall/gap regressions live in ProjectionContactFilterPhysicsTests.
     public class ProjectionBoundaryDiagnosticsTests
     {
         public enum Layout { ProjectedBoxes, OriginalBoxes, ContinuousProjectedControl }
@@ -66,9 +65,7 @@ namespace DimensionTraveler.Tests
             Assert.That(samples.All(s => Mathf.Abs(s.BeforeVelocity.y - s.MotorVelocity.y) < .00001f), Is.True,
                 "No jump input is sent, and the motor does not create the upward speed.");
 
-            var path = Path.GetFullPath(Path.Combine(Application.dataPath, "../Logs/Task012BoundaryDiagnostic"));
-            Directory.CreateDirectory(path);
-            File.WriteAllLines(Path.Combine(path, layout + "_" + crossing + ".csv"),
+            TestEvidence.WriteLines(layout + "_" + crossing + ".csv",
                 new[] { BoundaryFrame.Header }.Concat(samples.Select(s => s.Csv())));
             var lift = samples.FirstOrDefault(s => s.Velocity.y > .1f);
             if (layout == Layout.ContinuousProjectedControl)

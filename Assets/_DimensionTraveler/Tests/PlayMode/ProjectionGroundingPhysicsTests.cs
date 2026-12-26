@@ -157,9 +157,7 @@ namespace DimensionTraveler.Tests
             var remaining = selected.Id == "A" ? b : rig.A;
             var hadRemainingContact = rig.Witness.HasSupport(rig.Projection(remaining));
             TestContext.WriteLine("Full overlap: A=" + observedA + ", B=" + observedB + ", winner=" + selected.Id);
-            var evidenceFolder = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "../Logs/Task012"));
-            System.IO.Directory.CreateDirectory(evidenceFolder);
-            System.IO.File.WriteAllText(System.IO.Path.Combine(evidenceFolder, "FullOverlap_" + reverse + ".txt"),
+            TestEvidence.WriteText("FullOverlap_" + reverse + ".txt",
                 "A=" + observedA + ", B=" + observedB + ", winner=" + selected.Id
                 + ", remainingContact=" + hadRemainingContact);
             rig.Generator.RemoveProjection(selected.SourceCollider);

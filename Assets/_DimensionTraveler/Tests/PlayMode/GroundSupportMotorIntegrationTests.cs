@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.IO;
 using System.Reflection;
 using DimensionTraveler.Grounding;
 using DimensionTraveler.Input;
@@ -250,10 +249,7 @@ namespace DimensionTraveler.Tests
 
         private static void Record(string name, string text)
         {
-            var folder = Path.GetFullPath(Path.Combine(Application.dataPath, "../Logs/Task009"));
-            Directory.CreateDirectory(folder);
-            File.WriteAllText(Path.Combine(folder, name + ".txt"), text);
-            TestContext.WriteLine(text);
+            TestEvidence.WriteText(name + ".txt", text);
         }
 
         private readonly struct Frame

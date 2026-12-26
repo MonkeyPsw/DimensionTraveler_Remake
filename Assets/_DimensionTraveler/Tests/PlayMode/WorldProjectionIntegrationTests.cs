@@ -3,7 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using DimensionTraveler.Grounding;
@@ -420,6 +419,6 @@ namespace DimensionTraveler.Tests
         internal static string D(double v) => v.ToString("R", CultureInfo.InvariantCulture);
         private static string V(Vector3 v) => F(v.x) + "/" + F(v.y) + "/" + F(v.z);
         internal static void Save(string name, IEnumerable<string> lines)
-        { var dir = Path.GetFullPath(Path.Combine(Application.dataPath, "../Logs/Task013")); Directory.CreateDirectory(dir); File.WriteAllLines(Path.Combine(dir, name + ".csv"), lines); }
+        { TestEvidence.WriteLines(name + ".csv", lines); }
     }
 }

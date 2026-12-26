@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.IO;
 using DimensionTraveler.Input;
 using DimensionTraveler.Player;
 using NUnit.Framework;
@@ -216,9 +215,7 @@ namespace DimensionTraveler.Tests
 
         private static void WriteReport(string name, object report)
         {
-            var folder = Path.GetFullPath(Path.Combine(Application.dataPath, "../Logs/Task006"));
-            Directory.CreateDirectory(folder);
-            File.WriteAllText(Path.Combine(folder, name + ".json"), JsonUtility.ToJson(report, true));
+            TestEvidence.WriteJson(name + ".json", report);
         }
 
         [Serializable]

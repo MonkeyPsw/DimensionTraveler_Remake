@@ -182,10 +182,7 @@ namespace DimensionTraveler.Tests
             Assert.That(measured, Is.EqualTo(height).Within(0.1f));
             var report = new BufferedHeightReport { mode = mode.ToString(), shortTap = shortTap,
                 height = measured, gravityY = Physics.gravity.y, deltaTime = stepTime };
-            var reportPath = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath,
-                "../Logs/Task005/BufferedHeight_" + mode + "_" + (shortTap ? "Tap" : "Held") + ".json"));
-            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(reportPath));
-            System.IO.File.WriteAllText(reportPath, JsonUtility.ToJson(report, true));
+            TestEvidence.WriteJson("BufferedHeight_" + mode + "_" + (shortTap ? "Tap" : "Held") + ".json", report);
             var landedY = body.position.y;
             for (var i = 0; i < 15; i++)
                 Step();

@@ -106,7 +106,7 @@ namespace DimensionTraveler.Tests
                     }
                     reports.Add($"{mode}, dt={interval:F2}, height={apex - startY:F6}, oneJump=true");
                 }
-                System.IO.File.WriteAllLines("Logs/Task006/AutomaticInputIntervals.txt", reports);
+                TestEvidence.WriteLines("AutomaticInputIntervals.txt", reports);
             }
             finally
             {

@@ -1,5 +1,7 @@
 # GroundDetector — 실제 접지와 지지 발판
 
+Task 016에서는 실제 DimensionPhysicsTransition도 ConfigureGeometry로 이전 차원의 관측을 초기화한다. 새 차원의 실제 충돌 접촉 전에는 접지를 만들어 내지 않으며, 무시 중인 개별 Collider 쌍의 과거 캐시를 제외한다. 법선/상승 속도 기준, 13개 샘플과 선택/히스테리시스는 유지한다. 현재 물리 전환 흐름과 검증은 [DimensionController.md의 Task 016 절](DimensionController.md#task-016--실제-물리-차원-전환-및-중첩-예외)에 정리했다. 아래 Task별 기존 이력은 보존한다.
+
 Task 007~009의 접지/지지 선택, Task 010의 메타데이터 및 Task 012의 투영 접촉 연결을 설명한다. 기준은 Unity 6000.7.0f1의 현재 소스와 씬 설정이다. 이전 Task 010 저장 결과와 Task 012에서 실제 실행한 결과는 구분한다.
 
 ## 목적과 상태의 경계
@@ -50,6 +52,8 @@ Detector는 같은 객체의 Rigidbody를 요구한다. `Awake`에서 body와 �
 GroundState와 SupportSurface는 readonly 값 스냅샷이다. 원본 접촉의 IsValid는 생성 시 Collider가 있었는지를 담는 기존 규약을 유지한다. 투영 접촉의 IsValid는 여기에 현재 원본/투영 매핑 유효성도 요구한다. 어느 경우든 스냅샷 자체가 플레이어의 현재 접촉을 감시하는 것은 아니므로 현재 접지는 새 `detector.State`를 읽는다. 투영 매핑이 무효가 되면 예전 투영 스냅샷의 SourceIdentity/SourceCollider는 null, 깊이 조회는 false가 된다. 캡처한 Id 문자열은 과거 값으로 남을 수 있다.
 
 ## 실제 충돌 기반 접지 조건
+
+Task 016-B의 `HasCurrentSupportContact(Collider)`는 대표 SupportSurface와 독립적으로 특정 Collider의 현재 실제 지지 접촉을 조회한다. 기존 `contacts`, 상승 속도 조건 및 `IsCurrentSupport`를 그대로 사용하므로 법선, 분리 거리, 수명, geometry/mapping과 IgnoreCollision 조건도 동일하다. Probe나 13개 샘플 점수로 접촉을 만들지 않는다. 접촉 캐시를 추가하거나 후보 수집, 선택 이력, 이벤트, Probe와 물리 단계 시계를 변경하지 않는 읽기 전용 조회다. 실제 물리 단계가 완료된 뒤 사용하며, 전환에서 허용할 원본/투영 관계와 계획 범위는 DimensionPhysicsTransition이 별도로 검증한다.
 
 Task 012-B부터 `Physics.ContactEvent`의 `UpdateContactBatch`가 같은 물리 단계의 실제 접촉 묶음을 먼저 갱신한다. `OnCollisionEnter`와 `OnCollisionStay`의 `UpdateContact` 경로도 유지한다. 두 경로 모두 같은 `RecordContact`를 사용해 접촉점마다 다음 조건을 검사한다.
 

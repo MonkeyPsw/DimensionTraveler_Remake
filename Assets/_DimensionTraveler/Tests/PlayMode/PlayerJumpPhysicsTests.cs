@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.IO;
 using DimensionTraveler.Player;
 using DimensionTraveler.Grounding;
 using NUnit.Framework;
@@ -273,10 +272,7 @@ namespace DimensionTraveler.Tests
 
             var report = new HeightReport { gravityY = Physics.gravity.y, fixedDeltaTime = Time.fixedDeltaTime,
                 maximumHeightTarget = 2.2f, minimumHeightTarget = 0.9f, samples = samples.ToArray() };
-            var reportPath = Path.GetFullPath(Path.Combine(Application.dataPath, "../Logs/Task003/JumpHeights.json"));
-            Directory.CreateDirectory(Path.GetDirectoryName(reportPath));
-            File.WriteAllText(reportPath, JsonUtility.ToJson(report, true));
-            TestContext.WriteLine(JsonUtility.ToJson(report));
+            TestEvidence.WriteJson("JumpHeights.json", report);
             for (var i = 0; i < 3; i++)
                 Assert.That(samples[i + 3].actualHeight, Is.EqualTo(samples[i].actualHeight).Within(0.01f));
             foreach (var offset in new[] { 0, 3 })
